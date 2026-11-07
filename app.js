@@ -1,0 +1,596 @@
+'use strict';
+
+/* =========================================================
+   Mis gastos — PWA sin backend. Datos en localStorage.
+   Los montos se guardan en centavos (enteros) para evitar
+   errores de redondeo.
+   ========================================================= */
+
+const STORE_KEY = 'gastos.v1';
+const CIUDAD = 'Mettingen';
+const SEMANAS_POR_MES = 4.345;
+
+const CATS = {
+  super: { label: 'Súper',     short: 'Súper', color: '#2f7d6d' },
+  drog:  { label: 'Droguería', short: 'Drog.', color: '#e0a43a' },
+  extra: { label: 'Extra',     short: 'Extra', color: '#4a2f5c' },
+};
+const CAT_ORDER = ['super', 'drog', 'extra'];
+const CAT_FROM_LABEL = { 'Súper': 'super', 'Droguería': 'drog', 'Extra': 'extra' };
+
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+
+const SEED_CSV = `2026-09-03,Droguería,22.77,Rossmann
+2026-09-05,Súper,59.98,EDEKA
+2026-09-05,Súper,7.99,ALDI
+2026-09-07,Súper,15.30,ALDI
+2026-09-09,Súper,2.32,ALDI
+2026-09-09,Súper,5.30,ALDI
+2026-09-10,Súper,11.27,ALDI
+2026-09-11,Súper,26.56,EDEKA
+2026-09-12,Extra,6.19,Bäckerei Justus
+2026-09-12,Extra,19.19,Pizzeria Etna
+2026-09-14,Súper,11.84,EDEKA
+2026-09-14,Extra,32.52,Sport- und Modehaus
+2026-09-15,Extra,4.06,Bäckerei Justus
+2026-09-15,Súper,5.23,ALDI
+2026-09-15,Extra,17.41,Freibad Mettingen
+2026-09-16,Extra,4.86,Bäckerei Justus
+2026-09-17,Extra,7.17,Kuchenlädchen
+2026-09-17,Súper,10.81,ALDI
+2026-09-18,Súper,15.42,ALDI
+2026-09-20,Extra,26.44,Minh Long Asia Food
+2026-09-21,Súper,24.62,ALDI
+2026-09-22,Súper,7.44,ALDI
+2026-09-23,Droguería,7.16,Rossmann
+2026-09-24,Extra,17.53,Bäckerei Justus
+2026-09-24,Súper,14.53,ALDI
+2026-09-26,Súper,23.41,ALDI
+2026-09-28,Súper,4.59,ALDI
+2026-09-29,Droguería,2.15,Rossmann
+2026-09-29,Súper,3.41,ALDI
+2026-09-29,Súper,22.32,ALDI
+2026-09-30,Súper,4.59,ALDI
+2026-09-30,Súper,10.59,ALDI
+2026-10-02,Súper,34.21,ALDI
+2026-10-04,Extra,11.29,Charisma Fitness Club
+2026-10-05,Súper,11.81,ALDI
+2026-10-05,Droguería,1.75,TEDi
+2026-10-05,Droguería,9.67,Rossmann
+2026-10-06,Súper,14.76,ALDI
+2026-10-06,Súper,3.37,ALDI
+2026-10-07,Súper,4.78,ALDI
+2026-10-08,Súper,4.16,EDEKA
+2026-10-08,Súper,11.36,ALDI
+2026-10-09,Súper,4.11,ALDI
+2026-10-09,Súper,24.58,ALDI
+2026-10-10,Súper,8.97,ALDI
+2026-10-11,Extra,6.75,Traditionsbäckerei
+2026-10-11,Extra,5.62,Traditionsbäckerei
+2026-10-12,Súper,9.51,ALDI
+2026-10-12,Súper,1.79,EDEKA
+2026-10-13,Extra,32.80,Rossmann (calculadora)
+2026-10-13,Súper,5.03,ALDI
+2026-10-13,Súper,8.54,ALDI
+2026-10-14,Súper,3.35,ALDI
+2026-10-14,Súper,5.59,ALDI
+2026-10-16,Súper,3.19,ALDI
+2026-10-16,Droguería,9.28,Rossmann
+2026-10-16,Súper,12.95,ALDI
+2026-10-17,Droguería,9.49,Rossmann
+2026-10-17,Súper,10.05,ALDI
+2026-10-18,Extra,9.13,Traditionsbäckerei
+2026-10-19,Súper,26.47,ALDI
+2026-10-21,Extra,16.89,Iconic Van Chu
+2026-10-22,Súper,20.70,ALDI
+2026-10-23,Extra,4.28,Bäckerei Justus
+2026-10-24,Extra,49.51,Deichmann
+2026-10-24,Extra,15.72,Primark
+2026-10-26,Súper,31.49,ALDI
+2026-10-27,Súper,8.39,ALDI
+2026-10-29,Súper,7.43,EDEKA
+2026-10-29,Súper,16.07,ALDI
+2026-11-02,Súper,1.11,ALDI
+2026-11-03,Súper,24.67,ALDI
+2026-11-03,Súper,5.03,ALDI
+2026-11-04,Súper,3.00,ALDI
+2026-11-05,Súper,2.02,ALDI
+2026-11-06,Droguería,10.84,Rossmann
+2026-11-06,Súper,12.86,EDEKA`;
+
+/* ---------------- Utilidades ---------------- */
+
+const $ = (sel) => document.querySelector(sel);
+const pad = (n) => String(n).padStart(2, '0');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const fmt = (cents) => (cents / 100).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** "12,86" · "12.86" · "1.234,56" · "1,234.56" · "12" → centavos (o NaN) */
+function parseAmount(str) {
+  let s = String(str || '').replace(/usd|\$|\s/gi, '');
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(','), lastDot = s.lastIndexOf('.');
+  if (lastComma > -1 && lastDot > -1) {
+    const dec = lastComma > lastDot ? ',' : '.';
+    s = s.split(dec === ',' ? '.' : ',').join('').replace(',', '.');
+  } else {
+    s = s.replace(',', '.');
+  }
+  if (!/^\d*\.?\d*$/.test(s)) return NaN;
+  const n = Number(s);
+  return isFinite(n) ? Math.round(n * 100) : NaN;
+}
+
+// Fechas como texto "AAAA-MM-DD"; los cálculos se hacen en UTC para no
+// depender de la zona horaria ni del horario de verano.
+const toDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+const toISO = (dt) => dt.toISOString().slice(0, 10);
+const addDays = (s, n) => { const dt = toDate(s); dt.setUTCDate(dt.getUTCDate() + n); return toISO(dt); };
+const todayISO = () => { const n = new Date(); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`; };
+const isISODate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(toDate(s));
+/** Lunes de la semana de esa fecha */
+const weekStart = (s) => { const dt = toDate(s); const dow = (dt.getUTCDay() + 6) % 7; dt.setUTCDate(dt.getUTCDate() - dow); return toISO(dt); };
+
+function weekLabel(ws) {
+  const a = toDate(ws), b = toDate(addDays(ws, 6));
+  const am = MESES[a.getUTCMonth()], bm = MESES[b.getUTCMonth()];
+  return am === bm
+    ? `${a.getUTCDate()} – ${b.getUTCDate()} ${bm}`
+    : `${a.getUTCDate()} ${am} – ${b.getUTCDate()} ${bm}`;
+}
+function weekShort(ws) {
+  const a = toDate(ws), b = toDate(addDays(ws, 6));
+  const am = MESES[a.getUTCMonth()], bm = MESES[b.getUTCMonth()];
+  return am === bm ? `${a.getUTCDate()}–${b.getUTCDate()} ${bm}` : `${a.getUTCDate()} ${am}–${b.getUTCDate()} ${bm}`;
+}
+function dayLabel(s) {
+  const d = toDate(s);
+  return `${DIAS[d.getUTCDay()]} ${d.getUTCDate()} ${MESES[d.getUTCMonth()]}`;
+}
+
+/* ---------------- SMS del banco ---------------- */
+
+function categorize(store) {
+  const s = String(store || '');
+  if (/\b(aldi|edeka|lidl|rewe|netto)\b/i.test(s)) return 'super';
+  if (/\b(rossmann|dm|tedi)\b/i.test(s)) return 'drog';
+  return 'extra';
+}
+
+/** Devuelve null si no se reconoce; {declined:true,...} si fue declinada. */
+function parseSMS(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const m = t.match(/compra en (?:POS en )?(.+?) por ([\d.,]+)\s*USD(?: el (\d{4}-\d{2}-\d{2}))?/i);
+  const declined = /declinad/i.test(t);
+  if (!m && !declined) return null;
+  const res = { declined };
+  if (m) {
+    res.store = m[1].trim();
+    res.cents = parseAmount(m[2]);
+    res.date = m[3] && isISODate(m[3]) ? m[3] : null;
+    res.cat = categorize(res.store);
+  }
+  return res;
+}
+
+/* ---------------- Datos ---------------- */
+
+function seedItems() {
+  return SEED_CSV.trim().split('\n').map((line, i) => {
+    const [date, cat, amount, store] = line.split(',');
+    return { id: 'seed' + i, date, cat: CAT_FROM_LABEL[cat], cents: parseAmount(amount), store, createdAt: i };
+  });
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && Array.isArray(d.items)) return d;
+    }
+  } catch (e) { /* datos dañados → se vuelve a la semilla */ }
+  const d = { version: 1, items: seedItems() };
+  persist(d);
+  return d;
+}
+
+function persist(d = state) {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(d)); }
+  catch (e) { toast('No se pudo guardar en este dispositivo', true); }
+}
+
+function validItem(it) {
+  return it && isISODate(it.date) && CATS[it.cat] && Number.isInteger(it.cents) && it.cents > 0;
+}
+
+let state = load();
+
+/* ---------------- Cálculos ---------------- */
+
+function weeksData() {
+  const cur = weekStart(todayISO());
+  const map = new Map();
+  for (const it of state.items) {
+    const ws = weekStart(it.date);
+    if (!map.has(ws)) map.set(ws, { ws, super: 0, drog: 0, extra: 0 });
+    map.get(ws)[it.cat] += it.cents;
+  }
+  const keys = [...map.keys()].sort();
+  const first = keys[0] && keys[0] < cur ? keys[0] : cur;
+  const last = keys.length && keys[keys.length - 1] > cur ? keys[keys.length - 1] : cur;
+  const weeks = [];
+  for (let ws = first; ws <= last; ws = addDays(ws, 7)) {
+    weeks.push(map.get(ws) || { ws, super: 0, drog: 0, extra: 0 });
+  }
+  weeks.reverse(); // la más nueva arriba
+
+  const thisWeek = weeks.find((w) => w.ws === cur);
+  // El promedio usa solo semanas completas (la semana en curso no cuenta).
+  const done = weeks.filter((w) => w.ws < cur);
+  const base = done.length ? done : [thisWeek];
+  const sum = (arr, f) => arr.reduce((a, w) => a + f(w), 0);
+  const avgMain = sum(base, (w) => w.super + w.drog) / base.length;
+  const avgExtra = sum(base, (w) => w.extra) / base.length;
+
+  return { cur, weeks, thisWeek, doneCount: done.length, avgMain, avgExtra };
+}
+
+/* ---------------- UI: categorías ---------------- */
+
+function renderCatButtons(container, onPick) {
+  container.innerHTML = CAT_ORDER.map((k) => `
+    <button type="button" class="cat-btn" role="radio" aria-checked="false" data-cat="${k}" style="--c:${CATS[k].color}">
+      <span class="dot"></span>${CATS[k].label}
+    </button>`).join('');
+  container.addEventListener('click', (e) => {
+    const b = e.target.closest('.cat-btn');
+    if (!b) return;
+    setCat(container, b.dataset.cat);
+    onPick && onPick(b.dataset.cat);
+  });
+}
+function setCat(container, cat) {
+  container.querySelectorAll('.cat-btn').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.cat === cat)));
+}
+function getCat(container) {
+  const b = container.querySelector('.cat-btn[aria-checked="true"]');
+  return b ? b.dataset.cat : null;
+}
+
+/* ---------------- UI: agregar ---------------- */
+
+const addCats = $('#addCats');
+renderCatButtons(addCats);
+$('#date').value = todayISO();
+
+let smsStore = '';
+
+function showSmsInfo(html, warn) {
+  const el = $('#smsInfo');
+  el.hidden = !html;
+  el.innerHTML = html || '';
+  el.classList.toggle('is-warn', !!warn);
+}
+
+function applySMS() {
+  const r = parseSMS($('#sms').value);
+  smsStore = '';
+  if (!$('#sms').value.trim()) { showSmsInfo(''); return null; }
+  if (!r) { showSmsInfo('No reconocí el formato del SMS. Escribe el monto a mano.', true); return null; }
+  if (r.declined) {
+    showSmsInfo(`Compra declinada${r.store ? ` en ${esc(r.store)}` : ''}: no se guarda.`, true);
+    return r;
+  }
+  $('#amount').value = fmt(r.cents);
+  if (r.date) $('#date').value = r.date;
+  setCat(addCats, r.cat);
+  smsStore = r.store;
+  showSmsInfo(`<strong>${esc(r.store)}</strong> · ${fmt(r.cents)} USD · ${r.date ? dayLabel(r.date) : 'hoy'} → ${CATS[r.cat].label}`);
+  return r;
+}
+
+$('#sms').addEventListener('input', applySMS);
+$('#pasteBtn').addEventListener('click', async () => {
+  try {
+    const t = await navigator.clipboard.readText();
+    $('#sms').value = t;
+    const r = applySMS();
+    if (r && r.declined) toast('La compra fue declinada: no se guarda', true);
+  } catch (e) {
+    toast('Mantén presionado el cuadro y elige «Pegar»');
+    $('#sms').focus();
+  }
+});
+$('#clearSmsBtn').addEventListener('click', () => { $('#sms').value = ''; applySMS(); });
+
+function resetAddForm() {
+  $('#amount').value = '';
+  $('#sms').value = '';
+  smsStore = '';
+  setCat(addCats, null);
+  $('#date').value = todayISO();
+  showSmsInfo('');
+  $('#smsCard').open = false;
+}
+
+$('#addForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if ($('#sms').value.trim()) {
+    const r = parseSMS($('#sms').value);
+    if (r && r.declined) { toast('La compra fue declinada: no se guarda', true); return; }
+  }
+  const cents = parseAmount($('#amount').value);
+  if (!(cents > 0)) { toast('Escribe un monto válido', true); $('#amount').focus(); return; }
+  const cat = getCat(addCats);
+  if (!cat) { toast('Elige una categoría', true); return; }
+  const date = isISODate($('#date').value) ? $('#date').value : todayISO();
+  state.items.push({ id: uid(), date, cat, cents, store: smsStore, createdAt: Date.now() });
+  persist();
+  $('#amount').blur();
+  resetAddForm();
+  renderAll();
+  toast(`Guardado: ${fmt(cents)} USD · ${CATS[cat].label}`);
+});
+
+function renderMiniWeek(d) {
+  const w = d.thisWeek;
+  $('#miniWeek').innerHTML = `
+    <div><div class="lbl">Esta semana · Súper + Drog.</div><div class="val num">${fmt(w.super + w.drog)}</div></div>
+    <div><div class="lbl">Extras</div><div class="val num" style="color:var(--extra)">${fmt(w.extra)}</div></div>`;
+}
+
+/* ---------------- UI: resumen ---------------- */
+
+function renderSummary(d) {
+  const w = d.thisWeek;
+  const max = Math.max(1, ...d.weeks.map((x) => x.super + x.drog));
+  const totals = d.weeks.reduce((a, x) => ({ super: a.super + x.super, drog: a.drog + x.drog }), { super: 0, drog: 0 });
+  const semanas = d.doneCount === 1 ? '1 semana completa' : `${d.doneCount} semanas completas`;
+
+  const rows = d.weeks.map((x) => {
+    const tot = x.super + x.drog;
+    const isCur = x.ws === d.cur;
+    const fillW = (tot / max) * 100;
+    const sW = tot ? (x.super / tot) * 100 : 0;
+    return `
+      <div class="wrow${isCur ? ' current' : ''}">
+        <span class="wk">${weekShort(x.ws)}${isCur ? '*' : ''}</span>
+        <div class="bar"><div class="bar-fill" style="width:${fillW.toFixed(2)}%">
+          <span style="width:${sW.toFixed(2)}%;background:${CATS.super.color}"></span>
+          <span style="width:${(100 - sW).toFixed(2)}%;background:${CATS.drog.color}"></span>
+        </div></div>
+        <span class="n">${fmt(x.super)}</span>
+        <span class="n">${fmt(x.drog)}</span>
+        <span class="n tot">${fmt(tot)}</span>
+      </div>`;
+  }).join('');
+
+  $('#summary').innerHTML = `
+    <div class="kpis">
+      <div class="kpi main">
+        <div class="lbl">Esta semana</div>
+        <div class="val num">${fmt(w.super + w.drog)}<small>USD</small></div>
+        <div class="sub num">Súper ${fmt(w.super)} · Drog. ${fmt(w.drog)}</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">Promedio por semana</div>
+        <div class="val num">${fmt(d.avgMain)}</div>
+        <div class="sub">${d.doneCount ? semanas : 'semana en curso'}</div>
+      </div>
+      <div class="kpi">
+        <div class="lbl">Aprox. por mes</div>
+        <div class="val num">${fmt(d.avgMain * SEMANAS_POR_MES)}</div>
+        <div class="sub">promedio × 4,345</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Por semana</h2>
+        <div class="legend"><span><i style="background:${CATS.super.color}"></i>Súper</span><span><i style="background:${CATS.drog.color}"></i>Droguería</span></div>
+      </div>
+      <div class="wtable">
+        <div class="wrow head"><span>Semana</span><span></span><span class="n">Súper</span><span class="n">Drog.</span><span class="n">Total</span></div>
+        ${rows}
+        <div class="wrow total">
+          <span>Total</span><div class="bar"></div>
+          <span class="n">${fmt(totals.super)}</span>
+          <span class="n">${fmt(totals.drog)}</span>
+          <span class="n">${fmt(totals.super + totals.drog)}</span>
+        </div>
+      </div>
+      <p class="foot">* Semana en curso (no cuenta en el promedio). Semanas de lunes a domingo.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Extras</h2><span class="tag"><i></i>No entran en el promedio</span></div>
+      <div class="extras-grid">
+        <div><div class="lbl">Esta semana</div><div class="val num">${fmt(w.extra)}</div></div>
+        <div><div class="lbl">Promedio por semana</div><div class="val num">${fmt(d.avgExtra)}</div></div>
+      </div>
+    </div>`;
+}
+
+/* ---------------- UI: movimientos ---------------- */
+
+function renderList() {
+  if (!state.items.length) {
+    $('#list').innerHTML = '<div class="card empty">Todavía no hay gastos.</div>';
+    return;
+  }
+  const groups = new Map();
+  for (const it of state.items) {
+    const ws = weekStart(it.date);
+    if (!groups.has(ws)) groups.set(ws, []);
+    groups.get(ws).push(it);
+  }
+  const cur = weekStart(todayISO());
+  $('#list').innerHTML = [...groups.keys()].sort().reverse().map((ws) => {
+    const items = groups.get(ws).sort((a, b) => (b.date.localeCompare(a.date)) || (b.createdAt - a.createdAt));
+    const main = items.filter((i) => i.cat !== 'extra').reduce((a, i) => a + i.cents, 0);
+    const extra = items.filter((i) => i.cat === 'extra').reduce((a, i) => a + i.cents, 0);
+    return `
+      <div class="card wk-group">
+        <div class="wk-head">
+          <span class="t">${weekLabel(ws)}${ws === cur ? ' · en curso' : ''}</span>
+          <span class="s">${fmt(main)}${extra ? ` · extra ${fmt(extra)}` : ''}</span>
+        </div>
+        ${items.map((it) => `
+          <button type="button" class="mv" data-id="${esc(it.id)}">
+            <span class="dot" style="background:${CATS[it.cat].color}"></span>
+            <span class="info">
+              <span class="name">${esc(it.store || CATS[it.cat].label)}</span>
+              <span class="meta">${dayLabel(it.date)} · ${CATS[it.cat].label}</span>
+            </span>
+            <span class="amt">${fmt(it.cents)}</span>
+            <span class="chev">›</span>
+          </button>`).join('')}
+      </div>`;
+  }).join('');
+}
+
+/* ---------------- Editar / borrar ---------------- */
+
+const dlg = $('#editDlg');
+const editCats = $('#editCats');
+renderCatButtons(editCats);
+let editingId = null;
+
+$('#list').addEventListener('click', (e) => {
+  const b = e.target.closest('.mv');
+  if (!b) return;
+  const it = state.items.find((i) => i.id === b.dataset.id);
+  if (!it) return;
+  editingId = it.id;
+  $('#eAmount').value = fmt(it.cents);
+  $('#eDate').value = it.date;
+  $('#eStore').value = it.store || '';
+  setCat(editCats, it.cat);
+  dlg.showModal();
+});
+
+$('#cancelBtn').addEventListener('click', () => dlg.close());
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+
+$('#editForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const it = state.items.find((i) => i.id === editingId);
+  if (!it) return dlg.close();
+  const cents = parseAmount($('#eAmount').value);
+  if (!(cents > 0)) { toast('Monto no válido', true); return; }
+  if (!isISODate($('#eDate').value)) { toast('Fecha no válida', true); return; }
+  it.cents = cents;
+  it.date = $('#eDate').value;
+  it.cat = getCat(editCats) || it.cat;
+  it.store = $('#eStore').value.trim();
+  persist();
+  dlg.close();
+  renderAll();
+  toast('Cambios guardados');
+});
+
+$('#deleteBtn').addEventListener('click', () => {
+  const it = state.items.find((i) => i.id === editingId);
+  if (!it) return dlg.close();
+  if (!confirm(`¿Borrar ${fmt(it.cents)} USD del ${dayLabel(it.date)}?`)) return;
+  state.items = state.items.filter((i) => i.id !== editingId);
+  persist();
+  dlg.close();
+  renderAll();
+  toast('Gasto borrado');
+});
+
+/* ---------------- Exportar / importar ---------------- */
+
+$('#exportBtn').addEventListener('click', async () => {
+  const name = `gastos-${todayISO()}.json`;
+  const json = JSON.stringify({ app: 'mis-gastos', version: 1, exportedAt: new Date().toISOString(), items: state.items }, null, 2);
+  const file = new File([json], name, { type: 'application/json' });
+  // En iPhone, el menú «Compartir» permite guardar en Archivos, iCloud, mandarlo por mail, etc.
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+});
+
+$('#importBtn').addEventListener('click', () => $('#importFile').click());
+$('#importFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    const items = Array.isArray(data) ? data : data.items;
+    if (!Array.isArray(items)) throw new Error('formato');
+    const ok = items.filter(validItem).map((i, n) => ({
+      id: String(i.id || uid() + n), date: i.date, cat: i.cat, cents: i.cents,
+      store: String(i.store || ''), createdAt: Number(i.createdAt) || n,
+    }));
+    if (!ok.length) throw new Error('vacío');
+    if (!confirm(`La copia tiene ${ok.length} gastos. ¿Reemplazar los ${state.items.length} actuales?`)) return;
+    state = { version: 1, items: ok };
+    persist();
+    renderAll();
+    toast(`Copia importada: ${ok.length} gastos`);
+  } catch (err) {
+    toast('Ese archivo no es una copia válida', true);
+  }
+});
+
+/* ---------------- Pestañas, avisos ---------------- */
+
+const TITLES = { add: 'Nuevo gasto', sum: 'Mis gastos de súper y droguería', list: 'Movimientos' };
+
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('is-active', s.id === 'tab-' + name));
+  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === name));
+  $('#title').textContent = TITLES[name];
+  window.scrollTo(0, 0);
+}
+document.querySelector('.tabbar').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]');
+  if (b) showTab(b.dataset.tab);
+});
+
+let toastTimer;
+function toast(msg, warn) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('warn', !!warn);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+function renderAll() {
+  const d = weeksData();
+  $('#eyebrow').textContent = `${CIUDAD} · Semana del ${weekLabel(d.cur)}`;
+  renderMiniWeek(d);
+  renderSummary(d);
+  renderList();
+}
+
+renderAll();
+
+// Si la app queda abierta y cambia el día (o la semana), refrescar al volver.
+let lastDay = todayISO();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && todayISO() !== lastDay) {
+    lastDay = todayISO();
+    if (!$('#amount').value) $('#date').value = lastDay;
+    renderAll();
+  }
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
