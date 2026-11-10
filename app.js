@@ -177,6 +177,9 @@ function parseSMS(text) {
   return res;
 }
 
+/** Huella del SMS para no guardar dos veces el mismo (pegado a mano + automático). */
+const smsKey = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
 /* ---------------- Datos ---------------- */
 
 function seedItems() {
@@ -329,7 +332,9 @@ $('#addForm').addEventListener('submit', (e) => {
   const cat = getCat(addCats);
   if (!cat) { toast('Elige una categoría', true); return; }
   const date = isISODate($('#date').value) ? $('#date').value : todayISO();
-  state.items.push({ id: uid(), date, cat, cents, store: smsStore, createdAt: Date.now() });
+  const item = { id: uid(), date, cat, cents, store: smsStore, createdAt: Date.now() };
+  if (smsStore) item.smsKey = smsKey($('#sms').value);
+  state.items.push(item);
   persist();
   $('#amount').blur();
   resetAddForm();
@@ -546,6 +551,102 @@ $('#importFile').addEventListener('change', async (e) => {
   }
 });
 
+/* ---------------- SMS automáticos (Supabase) ----------------
+   El atajo del iPhone deja cada SMS del banco en un "buzón" en Supabase.
+   Al abrir la app, se leen, se guardan como gastos y se vacía el buzón.
+   La configuración vive solo en este teléfono (no está en el código). */
+
+const SYNC_KEY = 'gastos.sync';
+let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
+const syncReady = () => !!(sync.url && sync.key && sync.clave);
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { /* nada */ } }
+
+async function rpc(fn, body) {
+  const res = await fetch(`${sync.url.replace(/\/+$/, '')}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: sync.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let msg = text;
+    try { msg = JSON.parse(text).message || text; } catch (e) { /* texto plano */ }
+    throw new Error(msg || 'HTTP ' + res.status);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+let syncing = false;
+async function syncInbox(manual) {
+  if (!syncReady() || syncing || !navigator.onLine) {
+    if (manual && !navigator.onLine) toast('Sin conexión a internet', true);
+    return;
+  }
+  syncing = true;
+  try {
+    const rows = (await rpc('leer_sms', { clave: sync.clave })) || [];
+    let added = 0, declined = 0, unknown = 0;
+    for (const row of rows) {
+      const r = parseSMS(row.texto);
+      if (r && r.declined) { declined++; continue; }
+      if (!r || !(r.cents > 0)) { unknown++; continue; }
+      const key = smsKey(row.texto);
+      if (state.items.some((i) => i.smsKey === key)) continue; // ya estaba
+      state.items.push({
+        id: uid(), date: r.date || todayISO(), cat: r.cat, cents: r.cents,
+        store: r.store, smsKey: key, createdAt: Date.now() + added,
+      });
+      added++;
+    }
+    persist(); // primero se guarda en el teléfono…
+    if (rows.length) await rpc('borrar_sms', { clave: sync.clave, ids: rows.map((r) => r.id) }); // …y luego se vacía el buzón
+    sync.last = Date.now(); sync.error = '';
+    saveSync();
+    if (added) renderAll();
+    const parts = [];
+    if (added) parts.push(added === 1 ? '1 gasto nuevo del banco' : `${added} gastos nuevos del banco`);
+    if (declined) parts.push(declined === 1 ? '1 compra declinada (no guardada)' : `${declined} compras declinadas (no guardadas)`);
+    if (unknown) parts.push(unknown === 1 ? '1 SMS no reconocido' : `${unknown} SMS no reconocidos`);
+    if (parts.length) toast(parts.join(' · '), !added);
+    else if (manual) toast('No hay gastos nuevos');
+  } catch (e) {
+    sync.error = /clave incorrecta/i.test(e.message) ? 'La clave secreta no coincide con la de Supabase.' : 'No se pudo conectar: ' + e.message;
+    saveSync();
+    if (manual) toast(sync.error, true);
+  } finally {
+    syncing = false;
+    renderSyncCard();
+  }
+}
+
+function renderSyncCard() {
+  $('#syncNow').hidden = !syncReady();
+  let s;
+  if (!syncReady()) s = 'Sin configurar. Los gastos se agregan a mano o pegando el SMS.';
+  else if (sync.error) s = '⚠️ ' + sync.error;
+  else if (sync.last) {
+    const d = new Date(sync.last);
+    s = `Activado ✓ · última revisión ${d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  } else s = 'Activado ✓';
+  $('#syncStatus').textContent = s;
+}
+
+$('#sUrl').value = sync.url || '';
+$('#sKey').value = sync.key || '';
+$('#sClave').value = sync.clave || '';
+$('#syncFold').open = !syncReady();
+
+$('#syncSave').addEventListener('click', async () => {
+  let url = $('#sUrl').value.trim();
+  if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
+  sync = { url, key: $('#sKey').value.trim(), clave: $('#sClave').value.trim() };
+  saveSync();
+  if (!syncReady()) { renderSyncCard(); toast('Faltan datos: URL, clave pública y clave secreta', true); return; }
+  await syncInbox(true);
+  if (!sync.error) $('#syncFold').open = false;
+});
+$('#syncNow').addEventListener('click', () => syncInbox(true));
+
 /* ---------------- Pestañas, avisos ---------------- */
 
 const TITLES = { add: 'Nuevo gasto', sum: 'Mis gastos de súper y droguería', list: 'Movimientos' };
@@ -580,15 +681,19 @@ function renderAll() {
 }
 
 renderAll();
+renderSyncCard();
+syncInbox();
 
-// Si la app queda abierta y cambia el día (o la semana), refrescar al volver.
+// Al volver a la app: traer SMS nuevos y, si cambió el día, refrescar.
 let lastDay = todayISO();
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayISO() !== lastDay) {
+  if (document.visibilityState !== 'visible') return;
+  if (todayISO() !== lastDay) {
     lastDay = todayISO();
     if (!$('#amount').value) $('#date').value = lastDay;
     renderAll();
   }
+  syncInbox();
 });
 
 if ('serviceWorker' in navigator) {

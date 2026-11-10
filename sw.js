@@ -1,6 +1,6 @@
 // Service worker: guarda la app en caché para que funcione sin conexión.
 // Si cambias algún archivo, sube el número de versión para que el iPhone lo actualice.
-const CACHE = 'gastos-v1';
+const CACHE = 'gastos-v2';
 const ASSETS = [
   './',
   './index.html',

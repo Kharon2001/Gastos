@@ -67,6 +67,27 @@
       <!-- MOVIMIENTOS -->
       <section id="tab-list" class="tab" aria-label="Movimientos">
         <div id="list"></div>
+        <div class="card data-card" id="syncCard">
+          <h2>SMS automáticos</h2>
+          <p class="muted" id="syncStatus">Sin configurar.</p>
+          <details class="fold" id="syncFold">
+            <summary>Configurar conexión</summary>
+            <label class="field">
+              <span>URL del proyecto (Supabase)</span>
+              <input id="sUrl" type="url" placeholder="https://xxxx.supabase.co" autocapitalize="off" autocorrect="off" spellcheck="false">
+            </label>
+            <label class="field">
+              <span>Clave pública (publishable / anon)</span>
+              <input id="sKey" type="text" autocapitalize="off" autocorrect="off" spellcheck="false">
+            </label>
+            <label class="field">
+              <span>Tu clave secreta</span>
+              <input id="sClave" type="password" autocapitalize="off" autocorrect="off" spellcheck="false">
+            </label>
+            <button type="button" class="btn-secondary wide" id="syncSave">Guardar y probar</button>
+          </details>
+          <button type="button" class="btn-secondary wide" id="syncNow" hidden>Revisar ahora</button>
+        </div>
         <div class="card data-card">
           <h2>Copia de seguridad</h2>
           <p class="muted">Tus datos se guardan solo en este teléfono. Exporta una copia de vez en cuando.</p>
