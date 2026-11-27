@@ -226,7 +226,20 @@ const BANK_BY_CUR = { USD: 'ProCredit', EUR: 'Trade Republic' };
 const bankOf = (it) => it.bank || (it.orig && it.orig.cur === 'EUR' ? 'Trade Republic' : 'ProCredit');
 
 const fmtRate = (r) => r.toLocaleString('es-ES', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-const eurToUsdCents = (eurCents, rate) => Math.round(eurCents * rate);
+
+/* "Como si lo hubiera pagado con la ProCredit":
+   tipo del BCE + recargo (Mastercard cambia un poco peor que el BCE; ajustable)
+   + comisión fija de ProCredit para compras de más de 100 USD (tarifario oct. 2026). */
+const MARKUP_DEFAULT = 1;          // %
+const PROCREDIT_FEE_OVER = 10000;  // centavos (100 USD)
+const PROCREDIT_FEE = 196;         // centavos (1,70 + IVA)
+const getMarkup = () => (typeof fx.markup === 'number' ? fx.markup : MARKUP_DEFAULT);
+const fmtPct = (p) => p.toLocaleString('es-ES', { maximumFractionDigits: 2 });
+
+function eurToUsdCents(eurCents, rate, markup = 0) {
+  const usd = Math.round(eurCents * rate * (1 + markup / 100));
+  return usd > PROCREDIT_FEE_OVER && markup > 0 ? usd + PROCREDIT_FEE : usd;
+}
 
 /* ---------------- Datos ---------------- */
 
@@ -343,9 +356,10 @@ function updateFxText() {
     return;
   }
   const eur = parseAmount($('#amount').value);
-  const usd = `<strong>Trade Republic</strong> · ${eur > 0 ? `≈ <strong>${fmt(eurToUsdCents(eur, r.rate))} USD</strong> · ` : ''}`;
+  const m = getMarkup();
+  const usd = `<strong>Trade Republic</strong> · ${eur > 0 ? `≈ <strong>${fmt(eurToUsdCents(eur, r.rate, m))} USD</strong> como ProCredit · ` : ''}`;
   const src = r.src === 'manual' ? 'a mano' : `BCE ${dayLabel(r.of).replace(/^\S+ /, '')}`;
-  el.innerHTML = `${usd}1 € = ${fmtRate(r.rate)} $ (${src}${r.approx ? ', aprox.' : ''}) <button type="button" data-fx-edit>cambiar</button>`;
+  el.innerHTML = `${usd}1 € = ${fmtRate(r.rate)} $ (${src}${r.approx ? ', aprox.' : ''}) + ${fmtPct(m)} % <button type="button" data-fx-edit>cambiar</button>`;
 }
 
 /** Pinta y, si hace falta, busca el tipo del día del gasto (una vez por fecha). */
@@ -444,8 +458,9 @@ $('#addForm').addEventListener('submit', (e) => {
   if (addCur === 'EUR') {
     const r = knownRate(date);
     if (!r) { toast('Falta el tipo de cambio: toca «escribirlo»', true); return; }
-    cents = eurToUsdCents(typed, r.rate);
-    orig = { cur: 'EUR', cents: typed, rate: r.rate };
+    const markup = getMarkup();
+    cents = eurToUsdCents(typed, r.rate, markup);
+    orig = { cur: 'EUR', cents: typed, rate: r.rate, markup };
   }
   const item = { id: uid(), date, cat, cents, store: smsStore, bank: BANK_BY_CUR[addCur], createdAt: Date.now() };
   if (orig) item.orig = orig;
@@ -593,7 +608,7 @@ $('#list').addEventListener('click', (e) => {
   $('#eAmount').value = fmt(it.orig ? it.orig.cents : it.cents);
   $('#eAmountLbl').textContent = it.orig ? 'Monto (€)' : 'Monto (USD)';
   $('#eFx').hidden = !it.orig;
-  if (it.orig) $('#eFx').textContent = `${bankOf(it)} · = ${fmt(it.cents)} USD · 1 € = ${fmtRate(it.orig.rate)} $`;
+  if (it.orig) $('#eFx').textContent = `${bankOf(it)} · = ${fmt(it.cents)} USD · 1 € = ${fmtRate(it.orig.rate)} $ + ${fmtPct(it.orig.markup || 0)} %`;
   $('#eDate').value = it.date;
   $('#eStore').value = it.store || '';
   setCat(editCats, it.cat);
@@ -612,7 +627,7 @@ $('#editForm').addEventListener('submit', (e) => {
   if (!isISODate($('#eDate').value)) { toast('Fecha no válida', true); return; }
   if (it.orig) {
     it.orig.cents = typed;
-    it.cents = eurToUsdCents(typed, it.orig.rate);
+    it.cents = eurToUsdCents(typed, it.orig.rate, it.orig.markup || 0);
   } else {
     it.cents = typed;
   }
@@ -668,7 +683,7 @@ $('#importFile').addEventListener('change', async (e) => {
       ...(i.smsKey ? { smsKey: String(i.smsKey) } : {}),
       ...(i.bank === 'ProCredit' || i.bank === 'Trade Republic' ? { bank: i.bank } : {}),
       ...(i.orig && i.orig.cur === 'EUR' && Number.isInteger(i.orig.cents) && i.orig.rate > 0
-        ? { orig: { cur: 'EUR', cents: i.orig.cents, rate: Number(i.orig.rate) } } : {}),
+        ? { orig: { cur: 'EUR', cents: i.orig.cents, rate: Number(i.orig.rate), markup: Number(i.orig.markup) || 0 } } : {}),
     }));
     if (!ok.length) throw new Error('vacío');
     if (!confirm(`La copia tiene ${ok.length} gastos. ¿Reemplazar los ${state.items.length} actuales?`)) return;
@@ -776,6 +791,24 @@ $('#syncSave').addEventListener('click', async () => {
   if (!sync.error) $('#syncFold').open = false;
 });
 $('#syncNow').addEventListener('click', () => syncInbox(true));
+
+/* ---------------- Ajuste: recargo ProCredit ---------------- */
+
+$('#fxMarkup').value = fmtPct(getMarkup());
+$('#fxMarkup').addEventListener('change', () => {
+  const raw = $('#fxMarkup').value.trim().replace('%', '').replace(',', '.');
+  const p = Number(raw);
+  if (raw === '' || !(p >= 0 && p <= 10)) {
+    toast('Escribe un porcentaje entre 0 y 10', true);
+    $('#fxMarkup').value = fmtPct(getMarkup());
+    return;
+  }
+  fx.markup = Math.round(p * 100) / 100;
+  saveFx();
+  $('#fxMarkup').value = fmtPct(fx.markup);
+  updateFxText();
+  toast(`Recargo ProCredit: ${fmtPct(fx.markup)} %`);
+});
 
 /* ---------------- Pestañas, avisos ---------------- */
 

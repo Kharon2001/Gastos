@@ -219,6 +219,8 @@ input[type="date"] {
 .data-card h2 { margin-bottom: 4px; }
 .data-card p { font-size: 14px; }
 .data-actions { display: grid; gap: 8px; margin-top: 14px; }
+.fx-field { margin: 14px 0 6px; }
+.fx-note { font-size: 13px; }
 .btn-secondary.wide { width: 100%; margin-top: 12px; }
 .fold { margin-top: 12px; }
 .fold summary { list-style: none; cursor: pointer; font-weight: 600; font-size: 15px; color: var(--super); padding: 4px 0; }

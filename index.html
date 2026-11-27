@@ -71,6 +71,15 @@
       <!-- MOVIMIENTOS -->
       <section id="tab-list" class="tab" aria-label="Movimientos">
         <div id="list"></div>
+        <div class="card data-card" id="fxCard">
+          <h2>Euros → dólares</h2>
+          <p class="muted">Los gastos en € (Trade Republic) se convierten como si los hubieras pagado con la ProCredit: tipo del BCE del día + este recargo.</p>
+          <label class="field fx-field">
+            <span>Recargo ProCredit (%)</span>
+            <input id="fxMarkup" class="num" type="text" inputmode="decimal" placeholder="1">
+          </label>
+          <p class="muted fx-note">Compras de más de 100 USD: + 1,96 USD de comisión fija de ProCredit. Los gastos ya guardados no cambian.</p>
+        </div>
         <div class="card data-card" id="syncCard">
           <h2>SMS automáticos</h2>
           <p class="muted" id="syncStatus">Sin configurar.</p>
