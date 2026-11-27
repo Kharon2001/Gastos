@@ -180,6 +180,54 @@ function parseSMS(text) {
 /** Huella del SMS para no guardar dos veces el mismo (pegado a mano + automático). */
 const smsKey = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
+/* ---------------- Euros → dólares ----------------
+   Tipo de cambio oficial del Banco Central Europeo (vía frankfurter.dev,
+   gratis y sin cuenta), del día del gasto. Se guarda en el teléfono para
+   poder usarlo sin conexión; también se puede escribir a mano. */
+
+const FX_KEY = 'gastos.fx';
+let fx = (() => { try { return JSON.parse(localStorage.getItem(FX_KEY)) || {}; } catch (e) { return {}; } })();
+fx.byDate = fx.byDate || {}; // { 'AAAA-MM-DD': { rate, src: 'BCE' | 'manual', of: 'AAAA-MM-DD' } }
+const saveFx = () => { try { localStorage.setItem(FX_KEY, JSON.stringify(fx)); } catch (e) { /* nada */ } };
+
+/** Tipo conocido para esa fecha, o el último conocido (marcado como aproximado). */
+function knownRate(date) {
+  if (fx.byDate[date]) return { ...fx.byDate[date], approx: false };
+  if (fx.last) return { ...fx.last, approx: true };
+  return null;
+}
+
+const fxPending = {};
+/** Busca el tipo del BCE para esa fecha (si hay internet) y lo guarda. */
+function fetchRate(date) {
+  const cached = fx.byDate[date];
+  if (cached && (cached.src === 'manual' || date < todayISO())) return Promise.resolve(cached);
+  if (!navigator.onLine) return Promise.resolve(null);
+  if (fxPending[date]) return fxPending[date];
+  const which = date >= todayISO() ? 'latest' : date;
+  fxPending[date] = fetch(`https://api.frankfurter.dev/v1/${which}?base=EUR&symbols=USD`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      const rate = d && d.rates && Number(d.rates.USD);
+      if (!(rate > 0)) return null;
+      const entry = { rate, src: 'BCE', of: d.date };
+      fx.byDate[date] = entry;
+      if (!fx.last || date >= (fx.lastFor || '')) { fx.last = entry; fx.lastFor = date; }
+      saveFx();
+      return entry;
+    })
+    .catch(() => null)
+    .finally(() => { delete fxPending[date]; });
+  return fxPending[date];
+}
+
+/* Con qué tarjeta se pagó: los dólares son de ProCredit y los euros de Trade Republic. */
+const BANK_BY_CUR = { USD: 'ProCredit', EUR: 'Trade Republic' };
+const bankOf = (it) => it.bank || (it.orig && it.orig.cur === 'EUR' ? 'Trade Republic' : 'ProCredit');
+
+const fmtRate = (r) => r.toLocaleString('es-ES', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const eurToUsdCents = (eurCents, rate) => Math.round(eurCents * rate);
+
 /* ---------------- Datos ---------------- */
 
 function seedItems() {
@@ -271,6 +319,64 @@ const addCats = $('#addCats');
 renderCatButtons(addCats);
 $('#date').value = todayISO();
 
+/* Moneda del gasto: USD o EUR (se recuerda la última elegida). */
+let addCur = (() => { try { return localStorage.getItem('gastos.cur') === 'EUR' ? 'EUR' : 'USD'; } catch (e) { return 'USD'; } })();
+
+function setCur(cur, remember = true) {
+  addCur = cur;
+  if (remember) { try { localStorage.setItem('gastos.cur', cur); } catch (e) { /* nada */ } }
+  $('#curToggle').querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.cur === cur)));
+  updateFxInfo();
+}
+
+const addDate = () => (isISODate($('#date').value) ? $('#date').value : todayISO());
+const fxAsked = new Set(); // fechas ya consultadas en esta sesión
+
+/** Pinta la línea "≈ 21,95 USD · 1 € = 1,0975 $ (BCE 26 nov)". */
+function updateFxText() {
+  const el = $('#fxInfo');
+  el.hidden = addCur !== 'EUR';
+  if (el.hidden) return;
+  const r = knownRate(addDate());
+  if (!r) {
+    el.innerHTML = 'Trade Republic · buscando el tipo de cambio… <button type="button" data-fx-edit>escribirlo</button>';
+    return;
+  }
+  const eur = parseAmount($('#amount').value);
+  const usd = `<strong>Trade Republic</strong> · ${eur > 0 ? `≈ <strong>${fmt(eurToUsdCents(eur, r.rate))} USD</strong> · ` : ''}`;
+  const src = r.src === 'manual' ? 'a mano' : `BCE ${dayLabel(r.of).replace(/^\S+ /, '')}`;
+  el.innerHTML = `${usd}1 € = ${fmtRate(r.rate)} $ (${src}${r.approx ? ', aprox.' : ''}) <button type="button" data-fx-edit>cambiar</button>`;
+}
+
+/** Pinta y, si hace falta, busca el tipo del día del gasto (una vez por fecha). */
+function updateFxInfo() {
+  updateFxText();
+  const date = addDate();
+  if (addCur !== 'EUR' || fxAsked.has(date)) return;
+  fxAsked.add(date);
+  fetchRate(date).then((got) => { if (!got) fxAsked.delete(date); updateFxText(); });
+}
+
+$('#curToggle').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-cur]');
+  if (b) setCur(b.dataset.cur);
+});
+$('#amount').addEventListener('input', () => { if (addCur === 'EUR') updateFxText(); });
+$('#date').addEventListener('change', updateFxInfo);
+$('#fxInfo').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-fx-edit]')) return;
+  const date = addDate();
+  const r = knownRate(date);
+  const ans = prompt('¿Cuántos dólares vale 1 €?', r ? fmtRate(r.rate) : '1,10');
+  if (ans === null) return;
+  const rate = Number(String(ans).trim().replace(',', '.'));
+  if (!(rate > 0.5 && rate < 2)) { toast('Tipo de cambio no válido', true); return; }
+  fx.byDate[date] = { rate, src: 'manual', of: date };
+  saveFx();
+  updateFxText();
+});
+setCur(addCur);
+
 let smsStore = '';
 
 function showSmsInfo(html, warn) {
@@ -289,6 +395,7 @@ function applySMS() {
     showSmsInfo(`Compra declinada${r.store ? ` en ${esc(r.store)}` : ''}: no se guarda.`, true);
     return r;
   }
+  setCur('USD', false); // los SMS de ProCredit vienen en dólares (no cambia la preferencia)
   $('#amount').value = fmt(r.cents);
   if (r.date) $('#date').value = r.date;
   setCat(addCats, r.cat);
@@ -319,6 +426,7 @@ function resetAddForm() {
   $('#date').value = todayISO();
   showSmsInfo('');
   $('#smsCard').open = false;
+  setCur(localStorage.getItem('gastos.cur') === 'EUR' ? 'EUR' : 'USD', false);
 }
 
 $('#addForm').addEventListener('submit', (e) => {
@@ -327,19 +435,27 @@ $('#addForm').addEventListener('submit', (e) => {
     const r = parseSMS($('#sms').value);
     if (r && r.declined) { toast('La compra fue declinada: no se guarda', true); return; }
   }
-  const cents = parseAmount($('#amount').value);
-  if (!(cents > 0)) { toast('Escribe un monto válido', true); $('#amount').focus(); return; }
+  const typed = parseAmount($('#amount').value);
+  if (!(typed > 0)) { toast('Escribe un monto válido', true); $('#amount').focus(); return; }
   const cat = getCat(addCats);
   if (!cat) { toast('Elige una categoría', true); return; }
-  const date = isISODate($('#date').value) ? $('#date').value : todayISO();
-  const item = { id: uid(), date, cat, cents, store: smsStore, createdAt: Date.now() };
+  const date = addDate();
+  let cents = typed, orig = null;
+  if (addCur === 'EUR') {
+    const r = knownRate(date);
+    if (!r) { toast('Falta el tipo de cambio: toca «escribirlo»', true); return; }
+    cents = eurToUsdCents(typed, r.rate);
+    orig = { cur: 'EUR', cents: typed, rate: r.rate };
+  }
+  const item = { id: uid(), date, cat, cents, store: smsStore, bank: BANK_BY_CUR[addCur], createdAt: Date.now() };
+  if (orig) item.orig = orig;
   if (smsStore) item.smsKey = smsKey($('#sms').value);
   state.items.push(item);
   persist();
   $('#amount').blur();
   resetAddForm();
   renderAll();
-  toast(`Guardado: ${fmt(cents)} USD · ${CATS[cat].label}`);
+  toast(`Guardado: ${fmt(cents)} USD${orig ? ` (${fmt(orig.cents)} €)` : ''} · ${CATS[cat].label} · ${item.bank}`);
 });
 
 function renderMiniWeek(d) {
@@ -451,6 +567,7 @@ function renderList() {
             <span class="info">
               <span class="name">${esc(it.store || CATS[it.cat].label)}</span>
               <span class="meta">${dayLabel(it.date)} · ${CATS[it.cat].label}</span>
+              <span class="meta bank${bankOf(it) === 'Trade Republic' ? ' tr' : ''}">${bankOf(it)}${it.orig ? ` · ${fmt(it.orig.cents)} €` : ''}</span>
             </span>
             <span class="amt">${fmt(it.cents)}</span>
             <span class="chev">›</span>
@@ -472,7 +589,11 @@ $('#list').addEventListener('click', (e) => {
   const it = state.items.find((i) => i.id === b.dataset.id);
   if (!it) return;
   editingId = it.id;
-  $('#eAmount').value = fmt(it.cents);
+  // Si se pagó en euros, se edita el monto en euros y se reconvierte con el mismo tipo.
+  $('#eAmount').value = fmt(it.orig ? it.orig.cents : it.cents);
+  $('#eAmountLbl').textContent = it.orig ? 'Monto (€)' : 'Monto (USD)';
+  $('#eFx').hidden = !it.orig;
+  if (it.orig) $('#eFx').textContent = `${bankOf(it)} · = ${fmt(it.cents)} USD · 1 € = ${fmtRate(it.orig.rate)} $`;
   $('#eDate').value = it.date;
   $('#eStore').value = it.store || '';
   setCat(editCats, it.cat);
@@ -486,10 +607,15 @@ $('#editForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const it = state.items.find((i) => i.id === editingId);
   if (!it) return dlg.close();
-  const cents = parseAmount($('#eAmount').value);
-  if (!(cents > 0)) { toast('Monto no válido', true); return; }
+  const typed = parseAmount($('#eAmount').value);
+  if (!(typed > 0)) { toast('Monto no válido', true); return; }
   if (!isISODate($('#eDate').value)) { toast('Fecha no válida', true); return; }
-  it.cents = cents;
+  if (it.orig) {
+    it.orig.cents = typed;
+    it.cents = eurToUsdCents(typed, it.orig.rate);
+  } else {
+    it.cents = typed;
+  }
   it.date = $('#eDate').value;
   it.cat = getCat(editCats) || it.cat;
   it.store = $('#eStore').value.trim();
@@ -539,6 +665,10 @@ $('#importFile').addEventListener('change', async (e) => {
     const ok = items.filter(validItem).map((i, n) => ({
       id: String(i.id || uid() + n), date: i.date, cat: i.cat, cents: i.cents,
       store: String(i.store || ''), createdAt: Number(i.createdAt) || n,
+      ...(i.smsKey ? { smsKey: String(i.smsKey) } : {}),
+      ...(i.bank === 'ProCredit' || i.bank === 'Trade Republic' ? { bank: i.bank } : {}),
+      ...(i.orig && i.orig.cur === 'EUR' && Number.isInteger(i.orig.cents) && i.orig.rate > 0
+        ? { orig: { cur: 'EUR', cents: i.orig.cents, rate: Number(i.orig.rate) } } : {}),
     }));
     if (!ok.length) throw new Error('vacío');
     if (!confirm(`La copia tiene ${ok.length} gastos. ¿Reemplazar los ${state.items.length} actuales?`)) return;
@@ -594,7 +724,7 @@ async function syncInbox(manual) {
       if (state.items.some((i) => i.smsKey === key)) continue; // ya estaba
       state.items.push({
         id: uid(), date: r.date || todayISO(), cat: r.cat, cents: r.cents,
-        store: r.store, smsKey: key, createdAt: Date.now() + added,
+        store: r.store, smsKey: key, bank: 'ProCredit', createdAt: Date.now() + added,
       });
       added++;
     }
@@ -692,6 +822,7 @@ document.addEventListener('visibilitychange', () => {
     lastDay = todayISO();
     if (!$('#amount').value) $('#date').value = lastDay;
     renderAll();
+    updateFxInfo();
   }
   syncInbox();
 });

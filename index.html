@@ -29,11 +29,15 @@
       <!-- AGREGAR -->
       <section id="tab-add" class="tab is-active" aria-label="Agregar gasto">
         <form id="addForm" class="card add-card" autocomplete="off" novalidate>
-          <label class="amount-field">
-            <span class="sr-only">Monto en USD</span>
+          <div class="amount-field">
+            <label for="amount" class="sr-only">Monto</label>
             <input id="amount" class="num" type="text" inputmode="decimal" placeholder="0,00" enterkeyhint="done">
-            <span class="amount-cur">USD</span>
-          </label>
+            <div class="cur-toggle" id="curToggle" role="radiogroup" aria-label="Moneda">
+              <button type="button" role="radio" data-cur="USD" aria-checked="true">USD</button>
+              <button type="button" role="radio" data-cur="EUR" aria-checked="false">€</button>
+            </div>
+          </div>
+          <p id="fxInfo" class="fx-info num" hidden></p>
 
           <div class="cats" id="addCats" role="radiogroup" aria-label="Categoría"></div>
 
@@ -120,9 +124,10 @@
     <form id="editForm" method="dialog" novalidate>
       <h2>Editar gasto</h2>
       <label class="field">
-        <span>Monto (USD)</span>
+        <span id="eAmountLbl">Monto (USD)</span>
         <input id="eAmount" class="num" type="text" inputmode="decimal">
       </label>
+      <p id="eFx" class="fx-info num" hidden></p>
       <div class="cats" id="editCats" role="radiogroup" aria-label="Categoría"></div>
       <label class="field">
         <span>Fecha</span>

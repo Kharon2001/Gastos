@@ -76,7 +76,17 @@ h2 { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
   font-size: 48px; font-weight: 700; letter-spacing: -.02em;
 }
 .amount-field input::placeholder { color: #d6cfc1; }
-.amount-cur { font-size: 15px; font-weight: 600; color: var(--muted); }
+.amount-field { align-items: center; }
+.cur-toggle { display: flex; flex: none; background: var(--track); border-radius: 12px; padding: 3px; }
+.cur-toggle button {
+  min-width: 44px; height: 34px; padding: 0 8px; border-radius: 9px;
+  font-size: 14px; font-weight: 700; color: var(--muted);
+}
+.cur-toggle button[aria-checked="true"] { background: var(--kpi); color: #fff; }
+.fx-info { margin: 10px 2px 0; font-size: 14px; color: var(--muted); }
+.fx-info strong { color: var(--ink); font-weight: 700; }
+.fx-info button { color: var(--super); font-weight: 600; font-size: 14px; padding: 2px 0; text-decoration: underline; text-underline-offset: 2px; }
+.sheet .fx-info { margin: -4px 0 12px; }
 
 .cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 18px 0 14px; }
 .cat-btn {
@@ -200,6 +210,8 @@ input[type="date"] {
 .mv .name, .mv .meta { display: block; }
 .mv .name { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mv .meta { font-size: 13px; color: var(--muted); }
+.mv .meta.bank { font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.mv .meta.bank.tr { color: var(--super); }
 .mv .amt { font-weight: 700; font-variant-numeric: tabular-nums; }
 .mv .chev { color: #cfc7b7; font-size: 18px; margin-left: -4px; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
