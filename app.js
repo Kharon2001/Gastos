@@ -121,6 +121,11 @@ const pad = (n) => String(n).padStart(2, '0');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Monto que «cuenta» desde 0 la primera vez que se abre la app. */
+const money = (cents) => `<span class="cnt" data-c="${cents}">${fmt(cents)}</span>`;
+/** 100,00 → «100»; 99,50 → «99,50» */
+const fmtShort = (cents) => (cents % 100 ? fmt(cents) : (cents / 100).toLocaleString('es-ES'));
+
 const fmt = (cents) => (cents / 100).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** "12,86" · "12.86" · "1.234,56" · "1,234.56" · "12" → centavos (o NaN) */
@@ -377,16 +382,6 @@ function debtData() {
   return { total, pending, credit, asks, depAsks, payments };
 }
 
-/** Como lo escribe papá: 15.62+20.03+3+… = 194.02 */
-const plain = (c) => (c / 100).toFixed(2).replace(/\.00$/, '');
-
-function debtText(dd) {
-  if (!dd.pending.length && !dd.credit) return 'Todo pagado ✓';
-  const parts = dd.pending.map((e) => plain(e.cents)).join('+');
-  const minus = dd.credit ? `${parts ? '-' : ''}${plain(dd.credit)}` : '';
-  return `${parts}${minus}\n= ${plain(dd.total)}\nPENDIENTE`;
-}
-
 /* ---------------- UI: categorías ---------------- */
 
 function renderCatButtons(container, onPick) {
@@ -569,7 +564,7 @@ function renderWeekCard(d) {
   const extraW = Math.min(100, (w.extra / lim) * 100).toFixed(2);
   $('#weekCard').innerHTML = `
     <div class="wc-head"><span class="lbl">Súper + droguería</span><span class="wc-rest">${rest}</span></div>
-    <div class="wc-val num${over ? ' is-over' : ''}">${fmt(main)}<small> de ${fmt(lim)} USD</small></div>
+    <div class="wc-val num${over ? ' is-over' : ''}">${money(main)}<small> de ${fmtShort(lim)} USD</small></div>
     <div class="lbar${over ? ' is-over' : ''}">
       <div class="lbar-fill">
         <span style="width:${pct(w.super)}%;background:var(--super)"></span>
@@ -583,7 +578,7 @@ function renderWeekCard(d) {
     </div>
     <div class="wc-extra">
       <div class="wc-head"><span class="lbl">Extras</span><span class="wc-rest">sin límite</span></div>
-      <div class="wc-val small num" style="color:var(--extra)">${fmt(w.extra)}<small> USD</small></div>
+      <div class="wc-val small num" style="color:var(--extra)">${money(w.extra)}<small> USD</small></div>
       <div class="lbar thin"><div class="lbar-fill"><span style="width:${extraW}%;background:var(--extra)"></span></div></div>
     </div>`;
 }
@@ -618,17 +613,16 @@ function renderPapaCard() {
     <button type="button" class="prow paid" data-delpay="${esc(x.id)}"><span>${x.manual ? 'Registrado a mano' : `Depósito de ${esc(x.from || 'papá')}`}<em>${dayLabel(x.date)}</em></span><span class="num">−${fmt(x.cents)}</span></button>`).join('');
 
   $('#papaCard').innerHTML = `
-    <div class="lbl">${favor ? 'Tienes a favor' : 'Te deben'}</div>
-    <div class="pc-val num">${fmt(Math.abs(dd.total))}<small>USD</small></div>
-    ${nAsk ? `<div class="asks"><div class="asks-t">Por confirmar (${nAsk})</div>${depRows}${askRows}</div>` : ''}
-    <div class="pc-actions">
-      <button type="button" class="pc-btn" id="copyDebt">Copiar lista</button>
-      <button type="button" class="pc-btn" id="payBtn">Registrar pago</button>
+    <div class="pc-head">
+      <span class="lbl">${favor ? 'Tienes a favor' : 'Te deben'}</span>
+      <button type="button" class="pc-pill" id="payBtn">+ Registrar pago</button>
     </div>
+    <div class="pc-val num">${money(Math.abs(dd.total))}<small>USD</small></div>
+    ${nAsk ? `<div class="asks"><div class="asks-t">Por confirmar (${nAsk})</div>${depRows}${askRows}</div>` : ''}
     ${paidRows ? `<details class="pc-fold"><summary>Pagos recibidos</summary>${paidRows}<p class="pc-hint">Toca un pago para borrarlo.</p></details>` : ''}`;
 }
 
-$('#papaCard').addEventListener('click', async (e) => {
+$('#papaCard').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.item) {
@@ -650,13 +644,6 @@ $('#papaCard').addEventListener('click', async (e) => {
     else state.papa.payments = state.papa.payments.filter((i) => i !== x);
     persist(); renderAll();
     toast('Pago borrado');
-  } else if (b.id === 'copyDebt') {
-    const text = debtText(debtData());
-    try { await navigator.clipboard.writeText(text); toast('Lista copiada: pégala en el grupo'); }
-    catch (err) {
-      if (navigator.share) { try { await navigator.share({ text }); } catch (e2) { /* cancelado */ } }
-      else toast('No se pudo copiar', true);
-    }
   } else if (b.id === 'payBtn') {
     $('#pAmount').value = '';
     $('#pDate').value = todayISO();
@@ -1083,6 +1070,21 @@ function toast(msg, warn) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+/** Al abrir: las tarjetas suben, las barras se llenan y los montos cuentan. */
+function introAnim() {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.body.classList.add('intro');
+  setTimeout(() => document.body.classList.remove('intro'), 1600);
+  const els = [...document.querySelectorAll('#tab-add .cnt')];
+  const t0 = performance.now(), dur = 900;
+  const ease = (x) => 1 - Math.pow(1 - x, 3);
+  (function step(now) {
+    const k = ease(Math.min(1, (now - t0) / dur));
+    els.forEach((el) => { if (el.isConnected) el.textContent = fmt(Math.round(Number(el.dataset.c) * k)); });
+    if (k < 1) requestAnimationFrame(step);
+  })(t0);
+}
+
 function renderAll() {
   const d = weeksData();
   $('#eyebrow').textContent = `${CIUDAD} · Semana del ${weekLabel(d.cur)}`;
@@ -1093,6 +1095,7 @@ function renderAll() {
 }
 
 renderAll();
+introAnim();
 renderSyncCard();
 syncInbox();
 
