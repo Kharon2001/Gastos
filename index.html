@@ -22,12 +22,16 @@
   <div class="app">
     <header class="top">
       <p class="eyebrow" id="eyebrow"></p>
-      <h1 id="title">Nuevo gasto</h1>
+      <h1 id="title">Mis gastos</h1>
     </header>
 
     <main>
-      <!-- AGREGAR -->
-      <section id="tab-add" class="tab is-active" aria-label="Agregar gasto">
+      <!-- INICIO -->
+      <section id="tab-add" class="tab is-active" aria-label="Inicio">
+        <div class="card week-card" id="weekCard"></div>
+        <div class="card papa-card" id="papaCard"></div>
+
+        <h2 class="section-title">Nuevo gasto</h2>
         <form id="addForm" class="card add-card" autocomplete="off" novalidate>
           <div class="amount-field">
             <label for="amount" class="sr-only">Monto</label>
@@ -59,8 +63,6 @@
             <button type="button" class="btn-ghost" id="clearSmsBtn">Borrar</button>
           </div>
         </details>
-
-        <div class="card mini-week" id="miniWeek"></div>
       </section>
 
       <!-- RESUMEN -->
@@ -71,6 +73,14 @@
       <!-- MOVIMIENTOS -->
       <section id="tab-list" class="tab" aria-label="Movimientos">
         <div id="list"></div>
+        <div class="card data-card" id="limitCard">
+          <h2>Límite semanal</h2>
+          <p class="muted">Para la barra de súper + droguería en Inicio. Se puede pasar; la barra te avisa.</p>
+          <label class="field fx-field">
+            <span>Límite por semana (USD)</span>
+            <input id="weekLimit" class="num" type="text" inputmode="decimal" placeholder="100">
+          </label>
+        </div>
         <div class="card data-card" id="fxCard">
           <h2>Euros → dólares</h2>
           <p class="muted">Los gastos en € (Trade Republic) se convierten como si los hubieras pagado con la ProCredit: tipo del BCE del día + este recargo.</p>
@@ -116,8 +126,8 @@
 
   <nav class="tabbar" aria-label="Secciones">
     <button type="button" data-tab="add" class="is-active">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
-      <span>Agregar</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg>
+      <span>Inicio</span>
     </button>
     <button type="button" data-tab="sum">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h12M5 12h8M5 17h5"/></svg>
@@ -146,11 +156,38 @@
         <span>Tienda (opcional)</span>
         <input id="eStore" type="text" autocomplete="off">
       </label>
+      <div class="papa-row" id="ePapaRow">
+        <span>¿Lo paga papá?</span>
+        <div class="seg" id="ePapa" role="radiogroup" aria-label="¿Lo paga papá?">
+          <button type="button" role="radio" data-v="si" aria-checked="false">Sí</button>
+          <button type="button" role="radio" data-v="no" aria-checked="false">No</button>
+        </div>
+      </div>
       <div class="sheet-actions">
         <button type="button" class="btn-danger" id="deleteBtn">Borrar</button>
         <span class="spacer"></span>
         <button type="button" class="btn-ghost" id="cancelBtn">Cancelar</button>
         <button type="submit" class="btn-primary small">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="payDlg" class="sheet">
+    <form id="payForm" method="dialog" novalidate>
+      <h2>Pago de papá</h2>
+      <label class="field">
+        <span>Monto que te depositó (USD)</span>
+        <input id="pAmount" class="num" type="text" inputmode="decimal" placeholder="0,00">
+      </label>
+      <label class="field">
+        <span>Fecha</span>
+        <input id="pDate" type="date">
+      </label>
+      <p class="muted pay-note">Se resta completo de lo que te debe. Lo que sobre queda a tu favor.</p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="payCancel">Cancelar</button>
+        <button type="submit" class="btn-primary small">Registrar</button>
       </div>
     </form>
   </dialog>

@@ -68,11 +68,31 @@ Listo. Cada vez que abras la app (o vuelvas a ella), trae los gastos nuevos del 
 
 ---
 
+## Parte 4 · Depósitos de papá por correo (5 minutos)
+
+ProCredit no manda SMS cuando te depositan, pero sí un correo **"BANCO PROCREDIT - Transferencia recibida"**. Un segundo atajo lo manda al mismo buzón y la app te pregunta "¿es de papá?".
+
+**Antes:** el correo tiene que llegar a la app **Mail** del iPhone (los atajos no leen la app de Gmail). Si no la usas: **Ajustes → Apps → Mail → Cuentas → Añadir cuenta → Google** con nlhannemanz@gmail.com, solo con **Mail** activado.
+
+1. **Atajos** → **Automatización** → **+** → elige **Correo**.
+2. **Remitente:** `servicioalcliente@procreditecuador.com`
+3. **Asunto contiene:** `Transferencia recibida`
+4. Marca **Ejecutar inmediatamente** → **Siguiente** → **Nuevo atajo en blanco**.
+5. Agrega **Obtener contenido de URL**, igual que en la Parte 2 (misma URL `…/rest/v1/rpc/agregar_sms`, método POST, los mismos 2 encabezados, cuerpo JSON con `clave` y `texto`).
+6. En `texto` elige **Entrada del atajo**, tócala otra vez y elige **Cuerpo** (si no aparece, **Contenido**).
+
+**Prueba:** reenvíate el correo de la última transferencia (o espera la próxima). Al abrir la app debe salir en la tarjeta de papá: **"Depósito de SVEN · +41,00 · ¿es de papá?"** con **Sí / No**.
+
+Si no quieres configurarlo, en la tarjeta de papá está **Registrar pago** para ponerlo a mano.
+
+---
+
 ## Cómo funciona por dentro
 
 - Las compras **declinadas** no se guardan; la app te avisa.
 - Si además pegas el mismo SMS a mano, **no se duplica**.
 - La categoría se elige igual que siempre: ALDI/EDEKA/Lidl/Rewe/Netto → Súper; Rossmann/dm/TEDi → Droguería; el resto → Extra. Si se equivoca, la cambias en Movimientos.
+- Los depósitos se reconocen por el número de transferencia: el mismo correo nunca se cuenta dos veces.
 - Sin la clave secreta nadie puede leer ni escribir en tu buzón. La clave **no** está en el código de GitHub: vive en tu teléfono y en tu atajo.
 
 ## Si algo falla

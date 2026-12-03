@@ -18,6 +18,21 @@ const CATS = {
 const CAT_ORDER = ['super', 'drog', 'extra'];
 const CAT_FROM_LABEL = { 'Súper': 'super', 'Droguería': 'drog', 'Extra': 'extra' };
 
+/* Cuenta con papá: arranca el 3 dic 2026 con lo que quedó pendiente
+   según el grupo «PAGOS NILS PROCREDIT» ($251,79). Desde ese día, los
+   gastos de súper y droguería se le suman solos; los extras se preguntan. */
+const PAPA_START = '2026-12-03';
+const PAPA_OPENING = [
+  ['2026-11-17', 9.95, 'EDEKA'], ['2026-11-17', 7.43, 'ALDI'], ['2026-11-18', 3.85, 'Rossmann'],
+  ['2026-11-18', 28.22, 'Amazon'], ['2026-11-19', 2.91, 'ALDI'], ['2026-11-20', 32, 'Amazon (tu parte)'],
+  ['2026-11-21', 11.62, 'ALDI'], ['2026-11-21', 8.37, 'EDEKA'], ['2026-11-23', 2.19, 'ALDI'],
+  ['2026-11-24', 15.95, 'ALDI'], ['2026-11-24', 4.14, 'Rossmann'], ['2026-11-24', 9.75, 'EDEKA'],
+  ['2026-11-25', 17.86, 'ALDI'], ['2026-11-27', 1.65, 'ALDI'], ['2026-11-27', 16.56, 'Súper (Trade Republic)'],
+  ['2026-11-30', 23.12, 'ALDI'], ['2026-12-01', 7.63, 'ALDI'], ['2026-12-01', 10.00, 'EDEKA'],
+  ['2026-12-01', 21.84, 'Amazon'], ['2026-12-02', 16.75, 'EDEKA'],
+];
+const LIMIT_DEFAULT = 10000; // centavos (100 USD por semana, súper + droguería)
+
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 
@@ -177,6 +192,18 @@ function parseSMS(text) {
   return res;
 }
 
+/** Correo «Transferencia recibida» de ProCredit → { ref, from, cents } (o null). */
+function parseDeposit(text) {
+  const t = String(text || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (!/transferencia (registrada a su cuenta|recibida)/i.test(t)) return null;
+  const m = t.match(/\bOrdenante:\s*([^:]+?)\s+Monto:\s*([\d.,]+)/i);
+  if (!m) return null;
+  const cents = parseAmount(m[2]);
+  if (!(cents > 0)) return null;
+  const ref = (t.match(/Transferencia No:\s*(\d+)/i) || [])[1] || '';
+  return { ref, from: m[1].trim(), cents };
+}
+
 /** Huella del SMS para no guardar dos veces el mismo (pegado a mano + automático). */
 const smsKey = (text) => String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -250,16 +277,32 @@ function seedItems() {
   });
 }
 
+function newPapa() {
+  return {
+    start: PAPA_START,
+    opening: PAPA_OPENING.map(([date, usd, store], i) => ({ id: 'ini' + i, date, cents: Math.round(usd * 100), store })),
+    payments: [],
+  };
+}
+
+function validPapa(p) {
+  return p && isISODate(p.start) && Array.isArray(p.opening) && Array.isArray(p.payments);
+}
+
 function load() {
+  let d = null;
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
-      const d = JSON.parse(raw);
-      if (d && Array.isArray(d.items)) return d;
+      const x = JSON.parse(raw);
+      if (x && Array.isArray(x.items)) d = x;
     }
   } catch (e) { /* datos dañados → se vuelve a la semilla */ }
-  const d = { version: 1, items: seedItems() };
-  persist(d);
+  if (!d) d = { version: 1, items: seedItems() };
+  let changed = false;
+  if (!validPapa(d.papa)) { d.papa = newPapa(); changed = true; }
+  if (!Number.isInteger(d.limit) || d.limit <= 0) { d.limit = LIMIT_DEFAULT; changed = true; }
+  if (changed) persist(d);
   return d;
 }
 
@@ -302,6 +345,46 @@ function weeksData() {
   const avgExtra = sum(base, (w) => w.extra) / base.length;
 
   return { cur, weeks, thisWeek, doneCount: done.length, avgMain, avgExtra };
+}
+
+/* ---------------- Cuenta con papá ---------------- */
+
+/** 'si' | 'no' | '?' (por confirmar) | null (antes de que empiece la cuenta). */
+function papaOf(it) {
+  if (it.papa === 'si' || it.papa === 'no') return it.papa;
+  if (it.date < state.papa.start) return null;
+  return it.cat === 'extra' ? '?' : 'si';
+}
+
+const byDate = (a, b) => a.date.localeCompare(b.date) || ((a.createdAt || 0) - (b.createdAt || 0));
+
+function debtData() {
+  const p = state.papa;
+  const entries = [
+    ...p.opening.map((o, i) => ({ ...o, createdAt: i })),
+    ...state.items.filter((it) => papaOf(it) === 'si'),
+  ].sort(byDate);
+  const asks = state.items.filter((it) => papaOf(it) === '?').sort(byDate);
+  const payments = [...p.payments].sort(byDate);
+  const depAsks = payments.filter((x) => x.status === '?');
+  const paidTotal = payments.filter((x) => x.status === 'si').reduce((a, x) => a + x.cents, 0);
+  // Los pagos cubren primero las compras más viejas; lo que sobra queda a favor.
+  let left = paidTotal, i = 0;
+  while (i < entries.length && left >= entries[i].cents) { left -= entries[i].cents; i++; }
+  const pending = entries.slice(i);
+  const credit = left;
+  const total = pending.reduce((a, e) => a + e.cents, 0) - credit;
+  return { total, pending, credit, asks, depAsks, payments };
+}
+
+/** Como lo escribe papá: 15.62+20.03+3+… = 194.02 */
+const plain = (c) => (c / 100).toFixed(2).replace(/\.00$/, '');
+
+function debtText(dd) {
+  if (!dd.pending.length && !dd.credit) return 'Todo pagado ✓';
+  const parts = dd.pending.map((e) => plain(e.cents)).join('+');
+  const minus = dd.credit ? `${parts ? '-' : ''}${plain(dd.credit)}` : '';
+  return `${parts}${minus}\n= ${plain(dd.total)}\nPENDIENTE`;
 }
 
 /* ---------------- UI: categorías ---------------- */
@@ -473,12 +556,131 @@ $('#addForm').addEventListener('submit', (e) => {
   toast(`Guardado: ${fmt(cents)} USD${orig ? ` (${fmt(orig.cents)} €)` : ''} · ${CATS[cat].label} · ${item.bank}`);
 });
 
-function renderMiniWeek(d) {
+function renderWeekCard(d) {
   const w = d.thisWeek;
-  $('#miniWeek').innerHTML = `
-    <div><div class="lbl">Esta semana · Súper + Drog.</div><div class="val num">${fmt(w.super + w.drog)}</div></div>
-    <div><div class="lbl">Extras</div><div class="val num" style="color:var(--extra)">${fmt(w.extra)}</div></div>`;
+  const lim = state.limit;
+  const main = w.super + w.drog;
+  const over = main > lim;
+  const scale = Math.max(main, lim);
+  const pct = (c) => ((c / scale) * 100).toFixed(2);
+  const rest = over
+    ? `<span class="over">Te pasaste ${fmt(main - lim)}</span>`
+    : `Te quedan <strong class="num">${fmt(lim - main)}</strong>`;
+  const extraW = Math.min(100, (w.extra / lim) * 100).toFixed(2);
+  $('#weekCard').innerHTML = `
+    <div class="wc-head"><span class="lbl">Súper + droguería</span><span class="wc-rest">${rest}</span></div>
+    <div class="wc-val num${over ? ' is-over' : ''}">${fmt(main)}<small> de ${fmt(lim)} USD</small></div>
+    <div class="lbar${over ? ' is-over' : ''}">
+      <div class="lbar-fill">
+        <span style="width:${pct(w.super)}%;background:var(--super)"></span>
+        <span style="width:${pct(w.drog)}%;background:var(--drog)"></span>
+      </div>
+      ${over ? `<i class="lbar-mark" style="left:${pct(lim)}%"></i>` : ''}
+    </div>
+    <div class="legend wc-legend">
+      <span><i style="background:var(--super)"></i>Súper ${fmt(w.super)}</span>
+      <span><i style="background:var(--drog)"></i>Drog. ${fmt(w.drog)}</span>
+    </div>
+    <div class="wc-extra">
+      <div class="wc-head"><span class="lbl">Extras</span><span class="wc-rest">sin límite</span></div>
+      <div class="wc-val small num" style="color:var(--extra)">${fmt(w.extra)}<small> USD</small></div>
+      <div class="lbar thin"><div class="lbar-fill"><span style="width:${extraW}%;background:var(--extra)"></span></div></div>
+    </div>`;
 }
+
+function renderPapaCard() {
+  const dd = debtData();
+  const favor = dd.total < 0;
+  const askRows = dd.asks.map((it) => `
+    <div class="ask">
+      <div class="ask-info">
+        <span class="name">${esc(it.store || CATS[it.cat].label)}</span>
+        <span class="meta">${dayLabel(it.date)} · ${CATS[it.cat].label} · <strong class="num">${fmt(it.cents)}</strong></span>
+      </div>
+      <div class="ask-btns">
+        <button type="button" class="yes" data-item="${esc(it.id)}" data-v="si">Sí</button>
+        <button type="button" class="no" data-item="${esc(it.id)}" data-v="no">No</button>
+      </div>
+    </div>`).join('');
+  const depRows = dd.depAsks.map((x) => `
+    <div class="ask dep">
+      <div class="ask-info">
+        <span class="name">Depósito de ${esc(x.from || '¿?')}</span>
+        <span class="meta">${dayLabel(x.date)} · <strong class="num">+${fmt(x.cents)}</strong> · ¿es de papá?</span>
+      </div>
+      <div class="ask-btns">
+        <button type="button" class="yes" data-pay="${esc(x.id)}" data-v="si">Sí</button>
+        <button type="button" class="no" data-pay="${esc(x.id)}" data-v="no">No</button>
+      </div>
+    </div>`).join('');
+  const nAsk = dd.asks.length + dd.depAsks.length;
+  const pendRows = dd.pending.map((e) => `
+    <div class="prow"><span>${esc(e.store || '')}<em>${dayLabel(e.date)}</em></span><span class="num">${fmt(e.cents)}</span></div>`).join('');
+  const paidRows = dd.payments.filter((x) => x.status === 'si').reverse().map((x) => `
+    <button type="button" class="prow paid" data-delpay="${esc(x.id)}"><span>${x.manual ? 'Registrado a mano' : `Depósito de ${esc(x.from || 'papá')}`}<em>${dayLabel(x.date)}</em></span><span class="num">−${fmt(x.cents)}</span></button>`).join('');
+
+  $('#papaCard').innerHTML = `
+    <div class="lbl">${favor ? 'Tienes a favor con papá' : 'Papá te debe'}</div>
+    <div class="pc-val num">${fmt(Math.abs(dd.total))}<small>USD</small></div>
+    <div class="pc-sub">${dd.pending.length} ${dd.pending.length === 1 ? 'compra pendiente' : 'compras pendientes'}${dd.credit && !favor ? ` · ${fmt(dd.credit)} ya a favor` : ''}</div>
+    ${nAsk ? `<div class="asks"><div class="asks-t">Por confirmar (${nAsk})</div>${depRows}${askRows}</div>` : ''}
+    <div class="pc-actions">
+      <button type="button" class="pc-btn" id="copyDebt">Copiar lista</button>
+      <button type="button" class="pc-btn" id="payBtn">Registrar pago</button>
+    </div>
+    ${dd.pending.length ? `<details class="pc-fold"><summary>Ver compras pendientes</summary>${pendRows}${dd.credit ? `<div class="prow favor"><span>A favor (pagos de más)</span><span class="num">−${fmt(dd.credit)}</span></div>` : ''}</details>` : ''}
+    ${paidRows ? `<details class="pc-fold"><summary>Pagos recibidos</summary>${paidRows}<p class="pc-hint">Toca un pago para borrarlo.</p></details>` : ''}`;
+}
+
+$('#papaCard').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.item) {
+    const it = state.items.find((i) => i.id === b.dataset.item);
+    if (!it) return;
+    it.papa = b.dataset.v;
+    persist(); renderAll();
+    toast(it.papa === 'si' ? `Sumado a papá: ${fmt(it.cents)}` : 'Lo pagas tú');
+  } else if (b.dataset.pay) {
+    const x = state.papa.payments.find((i) => i.id === b.dataset.pay);
+    if (!x) return;
+    x.status = b.dataset.v;
+    persist(); renderAll();
+    toast(x.status === 'si' ? `Pago de papá: −${fmt(x.cents)}` : 'Depósito ignorado');
+  } else if (b.dataset.delpay) {
+    const x = state.papa.payments.find((i) => i.id === b.dataset.delpay);
+    if (!x || !confirm(`¿Borrar el pago de ${fmt(x.cents)} del ${dayLabel(x.date)}?`)) return;
+    if (x.ref) x.status = 'no'; // si vino del correo, se queda marcado para no volver a entrar
+    else state.papa.payments = state.papa.payments.filter((i) => i !== x);
+    persist(); renderAll();
+    toast('Pago borrado');
+  } else if (b.id === 'copyDebt') {
+    const text = debtText(debtData());
+    try { await navigator.clipboard.writeText(text); toast('Lista copiada: pégala en el grupo'); }
+    catch (err) {
+      if (navigator.share) { try { await navigator.share({ text }); } catch (e2) { /* cancelado */ } }
+      else toast('No se pudo copiar', true);
+    }
+  } else if (b.id === 'payBtn') {
+    $('#pAmount').value = '';
+    $('#pDate').value = todayISO();
+    $('#payDlg').showModal();
+  }
+});
+
+$('#payCancel').addEventListener('click', () => $('#payDlg').close());
+$('#payDlg').addEventListener('click', (e) => { if (e.target === $('#payDlg')) $('#payDlg').close(); });
+$('#payForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const cents = parseAmount($('#pAmount').value);
+  if (!(cents > 0)) { toast('Escribe un monto válido', true); return; }
+  const date = isISODate($('#pDate').value) ? $('#pDate').value : todayISO();
+  state.papa.payments.push({ id: uid(), date, cents, from: '', status: 'si', manual: true, createdAt: Date.now() });
+  persist();
+  $('#payDlg').close();
+  renderAll();
+  toast(`Pago registrado: −${fmt(cents)}`);
+});
 
 /* ---------------- UI: resumen ---------------- */
 
@@ -554,6 +756,13 @@ function renderSummary(d) {
 
 /* ---------------- UI: movimientos ---------------- */
 
+function papaTag(it) {
+  const v = papaOf(it);
+  if (v === 'si') return ' · <span class="ptag">papá</span>';
+  if (v === '?') return ' · <span class="ptag ask">papá?</span>';
+  return '';
+}
+
 function renderList() {
   if (!state.items.length) {
     $('#list').innerHTML = '<div class="card empty">Todavía no hay gastos.</div>';
@@ -581,7 +790,7 @@ function renderList() {
             <span class="dot" style="background:${CATS[it.cat].color}"></span>
             <span class="info">
               <span class="name">${esc(it.store || CATS[it.cat].label)}</span>
-              <span class="meta">${dayLabel(it.date)} · ${CATS[it.cat].label}</span>
+              <span class="meta">${dayLabel(it.date)} · ${CATS[it.cat].label}${papaTag(it)}</span>
               <span class="meta bank${bankOf(it) === 'Trade Republic' ? ' tr' : ''}">${bankOf(it)}${it.orig ? ` · ${fmt(it.orig.cents)} €` : ''}</span>
             </span>
             <span class="amt">${fmt(it.cents)}</span>
@@ -612,8 +821,19 @@ $('#list').addEventListener('click', (e) => {
   $('#eDate').value = it.date;
   $('#eStore').value = it.store || '';
   setCat(editCats, it.cat);
+  setPapaSeg(papaOf(it));
   dlg.showModal();
 });
+
+function setPapaSeg(v) {
+  $('#ePapaRow').hidden = v === null;
+  $('#ePapa').querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.v === v)));
+}
+$('#ePapa').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (b) setPapaSeg(b.dataset.v);
+});
+const getPapaSeg = () => { const b = $('#ePapa').querySelector('[aria-checked="true"]'); return b ? b.dataset.v : null; };
 
 $('#cancelBtn').addEventListener('click', () => dlg.close());
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
@@ -634,6 +854,8 @@ $('#editForm').addEventListener('submit', (e) => {
   it.date = $('#eDate').value;
   it.cat = getCat(editCats) || it.cat;
   it.store = $('#eStore').value.trim();
+  const pv = getPapaSeg();
+  if (pv) it.papa = pv;
   persist();
   dlg.close();
   renderAll();
@@ -655,7 +877,7 @@ $('#deleteBtn').addEventListener('click', () => {
 
 $('#exportBtn').addEventListener('click', async () => {
   const name = `gastos-${todayISO()}.json`;
-  const json = JSON.stringify({ app: 'mis-gastos', version: 1, exportedAt: new Date().toISOString(), items: state.items }, null, 2);
+  const json = JSON.stringify({ app: 'mis-gastos', version: 2, exportedAt: new Date().toISOString(), items: state.items, papa: state.papa, limit: state.limit }, null, 2);
   const file = new File([json], name, { type: 'application/json' });
   // En iPhone, el menú «Compartir» permite guardar en Archivos, iCloud, mandarlo por mail, etc.
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -682,12 +904,17 @@ $('#importFile').addEventListener('change', async (e) => {
       store: String(i.store || ''), createdAt: Number(i.createdAt) || n,
       ...(i.smsKey ? { smsKey: String(i.smsKey) } : {}),
       ...(i.bank === 'ProCredit' || i.bank === 'Trade Republic' ? { bank: i.bank } : {}),
+      ...(i.papa === 'si' || i.papa === 'no' ? { papa: i.papa } : {}),
       ...(i.orig && i.orig.cur === 'EUR' && Number.isInteger(i.orig.cents) && i.orig.rate > 0
         ? { orig: { cur: 'EUR', cents: i.orig.cents, rate: Number(i.orig.rate), markup: Number(i.orig.markup) || 0 } } : {}),
     }));
     if (!ok.length) throw new Error('vacío');
     if (!confirm(`La copia tiene ${ok.length} gastos. ¿Reemplazar los ${state.items.length} actuales?`)) return;
-    state = { version: 1, items: ok };
+    state = {
+      version: 1, items: ok,
+      papa: validPapa(data.papa) ? data.papa : state.papa,
+      limit: Number.isInteger(data.limit) && data.limit > 0 ? data.limit : state.limit,
+    };
     persist();
     renderAll();
     toast(`Copia importada: ${ok.length} gastos`);
@@ -730,8 +957,19 @@ async function syncInbox(manual) {
   syncing = true;
   try {
     const rows = (await rpc('leer_sms', { clave: sync.clave })) || [];
-    let added = 0, declined = 0, unknown = 0;
+    let added = 0, declined = 0, unknown = 0, deposits = 0;
     for (const row of rows) {
+      const dep = parseDeposit(row.texto);
+      if (dep) {
+        const key = dep.ref || smsKey(row.texto);
+        if (!state.papa.payments.some((x) => x.ref === key)) {
+          const rd = row.recibido ? new Date(row.recibido) : new Date();
+          const date = `${rd.getFullYear()}-${pad(rd.getMonth() + 1)}-${pad(rd.getDate())}`;
+          state.papa.payments.push({ id: uid(), ref: key, date, cents: dep.cents, from: dep.from, status: '?', createdAt: Date.now() + deposits });
+          deposits++;
+        }
+        continue;
+      }
       const r = parseSMS(row.texto);
       if (r && r.declined) { declined++; continue; }
       if (!r || !(r.cents > 0)) { unknown++; continue; }
@@ -747,12 +985,13 @@ async function syncInbox(manual) {
     if (rows.length) await rpc('borrar_sms', { clave: sync.clave, ids: rows.map((r) => r.id) }); // …y luego se vacía el buzón
     sync.last = Date.now(); sync.error = '';
     saveSync();
-    if (added) renderAll();
+    if (added || deposits) renderAll();
     const parts = [];
     if (added) parts.push(added === 1 ? '1 gasto nuevo del banco' : `${added} gastos nuevos del banco`);
+    if (deposits) parts.push(deposits === 1 ? '1 depósito por confirmar' : `${deposits} depósitos por confirmar`);
     if (declined) parts.push(declined === 1 ? '1 compra declinada (no guardada)' : `${declined} compras declinadas (no guardadas)`);
     if (unknown) parts.push(unknown === 1 ? '1 SMS no reconocido' : `${unknown} SMS no reconocidos`);
-    if (parts.length) toast(parts.join(' · '), !added);
+    if (parts.length) toast(parts.join(' · '), !added && !deposits);
     else if (manual) toast('No hay gastos nuevos');
   } catch (e) {
     sync.error = /clave incorrecta/i.test(e.message) ? 'La clave secreta no coincide con la de Supabase.' : 'No se pudo conectar: ' + e.message;
@@ -810,9 +1049,22 @@ $('#fxMarkup').addEventListener('change', () => {
   toast(`Recargo ProCredit: ${fmtPct(fx.markup)} %`);
 });
 
+/* ---------------- Ajuste: límite semanal ---------------- */
+
+$('#weekLimit').value = fmt(state.limit);
+$('#weekLimit').addEventListener('change', () => {
+  const c = parseAmount($('#weekLimit').value);
+  if (!(c > 0)) { toast('Escribe un límite válido', true); $('#weekLimit').value = fmt(state.limit); return; }
+  state.limit = c;
+  persist();
+  $('#weekLimit').value = fmt(c);
+  renderAll();
+  toast(`Límite semanal: ${fmt(c)} USD`);
+});
+
 /* ---------------- Pestañas, avisos ---------------- */
 
-const TITLES = { add: 'Nuevo gasto', sum: 'Mis gastos de súper y droguería', list: 'Movimientos' };
+const TITLES = { add: 'Mis gastos', sum: 'Mis gastos de súper y droguería', list: 'Movimientos' };
 
 function showTab(name) {
   document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('is-active', s.id === 'tab-' + name));
@@ -838,7 +1090,8 @@ function toast(msg, warn) {
 function renderAll() {
   const d = weeksData();
   $('#eyebrow').textContent = `${CIUDAD} · Semana del ${weekLabel(d.cur)}`;
-  renderMiniWeek(d);
+  renderWeekCard(d);
+  renderPapaCard();
   renderSummary(d);
   renderList();
 }
