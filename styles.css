@@ -352,3 +352,18 @@ input[type="date"] {
 .lbar-fill { transform-origin: left center; }
 .intro .lbar-fill { animation: grow .9s .2s cubic-bezier(.2,.8,.2,1) both; }
 .papa-card { background: linear-gradient(155deg, #26483f 0%, var(--kpi) 60%); }
+
+/* ---------- Agregar a mano (hoja) ---------- */
+.add-open {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; height: 56px; margin-top: 2px;
+  border-radius: var(--radius); border: 1.5px dashed #d9d1c1;
+  color: var(--muted); font-weight: 600; font-size: 15px;
+}
+.add-open .plus { font-size: 22px; font-weight: 500; line-height: 1; }
+.add-open:active { background: rgba(255,255,255,.5); }
+.add-sheet { max-height: 92vh; overflow-y: auto; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.sheet-head h2 { margin: 0; }
+.sheet-x { width: 36px; height: 36px; border-radius: 18px; background: var(--track); font-size: 22px; line-height: 1; color: var(--muted); }
+.add-sheet .sms-card { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }

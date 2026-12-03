@@ -31,38 +31,10 @@
         <div class="card week-card" id="weekCard"></div>
         <div class="card papa-card" id="papaCard"></div>
 
-        <h2 class="section-title">Nuevo gasto</h2>
-        <form id="addForm" class="card add-card" autocomplete="off" novalidate>
-          <div class="amount-field">
-            <label for="amount" class="sr-only">Monto</label>
-            <input id="amount" class="num" type="text" inputmode="decimal" placeholder="0,00" enterkeyhint="done">
-            <div class="cur-toggle" id="curToggle" role="radiogroup" aria-label="Moneda">
-              <button type="button" role="radio" data-cur="USD" aria-checked="true">USD</button>
-              <button type="button" role="radio" data-cur="EUR" aria-checked="false">€</button>
-            </div>
-          </div>
-          <p id="fxInfo" class="fx-info num" hidden></p>
-
-          <div class="cats" id="addCats" role="radiogroup" aria-label="Categoría"></div>
-
-          <div class="date-row">
-            <label for="date">Fecha</label>
-            <input id="date" type="date">
-          </div>
-
-          <p id="smsInfo" class="sms-info" hidden></p>
-
-          <button class="btn-primary" type="submit">Guardar gasto</button>
-        </form>
-
-        <details class="card sms-card" id="smsCard">
-          <summary>Pegar SMS del banco</summary>
-          <textarea id="sms" rows="4" placeholder="ProCredit informa que realizo una compra en POS en …"></textarea>
-          <div class="sms-actions">
-            <button type="button" class="btn-ghost" id="pasteBtn">Pegar del portapapeles</button>
-            <button type="button" class="btn-ghost" id="clearSmsBtn">Borrar</button>
-          </div>
-        </details>
+        <button type="button" class="add-open" id="addOpen">
+          <span class="plus">+</span>
+          <span>Agregar gasto a mano</span>
+        </button>
       </section>
 
       <!-- RESUMEN -->
@@ -170,6 +142,44 @@
         <button type="submit" class="btn-primary small">Guardar</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="addDlg" class="sheet add-sheet">
+    <div class="sheet-head">
+      <h2>Nuevo gasto</h2>
+      <button type="button" class="sheet-x" id="addClose" aria-label="Cerrar">×</button>
+    </div>
+    <form id="addForm" class="add-card" autocomplete="off" novalidate>
+      <div class="amount-field">
+        <label for="amount" class="sr-only">Monto</label>
+        <input id="amount" class="num" type="text" inputmode="decimal" placeholder="0,00" enterkeyhint="done">
+        <div class="cur-toggle" id="curToggle" role="radiogroup" aria-label="Moneda">
+          <button type="button" role="radio" data-cur="USD" aria-checked="true">USD</button>
+          <button type="button" role="radio" data-cur="EUR" aria-checked="false">€</button>
+        </div>
+      </div>
+      <p id="fxInfo" class="fx-info num" hidden></p>
+
+      <div class="cats" id="addCats" role="radiogroup" aria-label="Categoría"></div>
+
+      <div class="date-row">
+        <label for="date">Fecha</label>
+        <input id="date" type="date">
+      </div>
+
+      <p id="smsInfo" class="sms-info" hidden></p>
+
+      <button class="btn-primary" type="submit">Guardar gasto</button>
+    </form>
+
+    <details class="sms-card" id="smsCard">
+      <summary>Pegar SMS del banco</summary>
+      <textarea id="sms" rows="4" placeholder="ProCredit informa que realizo una compra en POS en …"></textarea>
+      <div class="sms-actions">
+        <button type="button" class="btn-ghost" id="pasteBtn">Pegar del portapapeles</button>
+        <button type="button" class="btn-ghost" id="clearSmsBtn">Borrar</button>
+      </div>
+    </details>
   </dialog>
 
   <dialog id="payDlg" class="sheet">

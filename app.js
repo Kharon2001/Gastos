@@ -510,6 +510,10 @@ $('#pasteBtn').addEventListener('click', async () => {
 });
 $('#clearSmsBtn').addEventListener('click', () => { $('#sms').value = ''; applySMS(); });
 
+$('#addOpen').addEventListener('click', () => { $('#addDlg').showModal(); updateFxInfo(); });
+$('#addClose').addEventListener('click', () => $('#addDlg').close());
+$('#addDlg').addEventListener('click', (e) => { if (e.target === $('#addDlg')) $('#addDlg').close(); });
+
 function resetAddForm() {
   $('#amount').value = '';
   $('#sms').value = '';
@@ -547,6 +551,7 @@ $('#addForm').addEventListener('submit', (e) => {
   persist();
   $('#amount').blur();
   resetAddForm();
+  $('#addDlg').close();
   renderAll();
   toast(`Guardado: ${fmt(cents)} USD${orig ? ` (${fmt(orig.cents)} €)` : ''} · ${CATS[cat].label} · ${item.bank}`);
 });
