@@ -614,21 +614,17 @@ function renderPapaCard() {
       </div>
     </div>`).join('');
   const nAsk = dd.asks.length + dd.depAsks.length;
-  const pendRows = dd.pending.map((e) => `
-    <div class="prow"><span>${esc(e.store || '')}<em>${dayLabel(e.date)}</em></span><span class="num">${fmt(e.cents)}</span></div>`).join('');
   const paidRows = dd.payments.filter((x) => x.status === 'si').reverse().map((x) => `
     <button type="button" class="prow paid" data-delpay="${esc(x.id)}"><span>${x.manual ? 'Registrado a mano' : `Depósito de ${esc(x.from || 'papá')}`}<em>${dayLabel(x.date)}</em></span><span class="num">−${fmt(x.cents)}</span></button>`).join('');
 
   $('#papaCard').innerHTML = `
-    <div class="lbl">${favor ? 'Tienes a favor con papá' : 'Papá te debe'}</div>
+    <div class="lbl">${favor ? 'Tienes a favor' : 'Te deben'}</div>
     <div class="pc-val num">${fmt(Math.abs(dd.total))}<small>USD</small></div>
-    <div class="pc-sub">${dd.pending.length} ${dd.pending.length === 1 ? 'compra pendiente' : 'compras pendientes'}${dd.credit && !favor ? ` · ${fmt(dd.credit)} ya a favor` : ''}</div>
     ${nAsk ? `<div class="asks"><div class="asks-t">Por confirmar (${nAsk})</div>${depRows}${askRows}</div>` : ''}
     <div class="pc-actions">
       <button type="button" class="pc-btn" id="copyDebt">Copiar lista</button>
       <button type="button" class="pc-btn" id="payBtn">Registrar pago</button>
     </div>
-    ${dd.pending.length ? `<details class="pc-fold"><summary>Ver compras pendientes</summary>${pendRows}${dd.credit ? `<div class="prow favor"><span>A favor (pagos de más)</span><span class="num">−${fmt(dd.credit)}</span></div>` : ''}</details>` : ''}
     ${paidRows ? `<details class="pc-fold"><summary>Pagos recibidos</summary>${paidRows}<p class="pc-hint">Toca un pago para borrarlo.</p></details>` : ''}`;
 }
 
