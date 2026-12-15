@@ -1,7 +1,8 @@
 'use strict';
 
 /* =========================================================
-   Mis gastos — PWA sin backend. Datos en localStorage.
+   Mis gastos — PWA. Datos en localStorage y, si está activada,
+   una copia en la nube (Supabase).
    Los montos se guardan en centavos (enteros) para evitar
    errores de redondeo.
    ========================================================= */
@@ -307,17 +308,36 @@ function load() {
   let changed = false;
   if (!validPapa(d.papa)) { d.papa = newPapa(); changed = true; }
   if (!Number.isInteger(d.limit) || d.limit <= 0) { d.limit = LIMIT_DEFAULT; changed = true; }
-  if (changed) persist(d);
+  if (changed) persist(d, false);
   return d;
 }
 
-function persist(d = state) {
+/**
+ * Guarda en el teléfono. Con touch=true (un cambio tuyo) marca la hora del
+ * cambio y, si la nube está activada, lo sube a Supabase unos segundos después.
+ */
+function persist(d = state, touch = true) {
+  if (touch) d.savedAt = Date.now();
   try { localStorage.setItem(STORE_KEY, JSON.stringify(d)); }
   catch (e) { toast('No se pudo guardar en este dispositivo', true); }
+  if (touch && typeof scheduleCloudSave === 'function') scheduleCloudSave();
 }
 
 function validItem(it) {
   return it && isISODate(it.date) && CATS[it.cat] && Number.isInteger(it.cents) && it.cents > 0;
+}
+
+/** Limpia una lista de gastos que viene de afuera (copia JSON o nube). */
+function cleanItems(items) {
+  return items.filter(validItem).map((i, n) => ({
+    id: String(i.id || uid() + n), date: i.date, cat: i.cat, cents: i.cents,
+    store: String(i.store || ''), createdAt: Number(i.createdAt) || n,
+    ...(i.smsKey ? { smsKey: String(i.smsKey) } : {}),
+    ...(i.bank === 'ProCredit' || i.bank === 'Trade Republic' ? { bank: i.bank } : {}),
+    ...(i.papa === 'si' || i.papa === 'no' ? { papa: i.papa } : {}),
+    ...(i.orig && i.orig.cur === 'EUR' && Number.isInteger(i.orig.cents) && i.orig.rate > 0
+      ? { orig: { cur: 'EUR', cents: i.orig.cents, rate: Number(i.orig.rate), markup: Number(i.orig.markup) || 0 } } : {}),
+  }));
 }
 
 let state = load();
@@ -887,15 +907,7 @@ $('#importFile').addEventListener('change', async (e) => {
     const data = JSON.parse(await f.text());
     const items = Array.isArray(data) ? data : data.items;
     if (!Array.isArray(items)) throw new Error('formato');
-    const ok = items.filter(validItem).map((i, n) => ({
-      id: String(i.id || uid() + n), date: i.date, cat: i.cat, cents: i.cents,
-      store: String(i.store || ''), createdAt: Number(i.createdAt) || n,
-      ...(i.smsKey ? { smsKey: String(i.smsKey) } : {}),
-      ...(i.bank === 'ProCredit' || i.bank === 'Trade Republic' ? { bank: i.bank } : {}),
-      ...(i.papa === 'si' || i.papa === 'no' ? { papa: i.papa } : {}),
-      ...(i.orig && i.orig.cur === 'EUR' && Number.isInteger(i.orig.cents) && i.orig.rate > 0
-        ? { orig: { cur: 'EUR', cents: i.orig.cents, rate: Number(i.orig.rate), markup: Number(i.orig.markup) || 0 } } : {}),
-    }));
+    const ok = cleanItems(items);
     if (!ok.length) throw new Error('vacío');
     if (!confirm(`La copia tiene ${ok.length} gastos. ¿Reemplazar los ${state.items.length} actuales?`)) return;
     state = {
@@ -911,9 +923,12 @@ $('#importFile').addEventListener('change', async (e) => {
   }
 });
 
-/* ---------------- SMS automáticos (Supabase) ----------------
-   El atajo del iPhone deja cada SMS del banco en un "buzón" en Supabase.
-   Al abrir la app, se leen, se guardan como gastos y se vacía el buzón.
+/* ---------------- Nube y SMS automáticos (Supabase) ----------------
+   1) Nube: una copia completa de los datos vive en Supabase (tabla «datos»).
+      Al abrir la app se baja si es más nueva; después de cada cambio se sube.
+      Así, en un teléfono nuevo basta con poner la conexión y vuelve todo.
+   2) SMS: el atajo del iPhone deja cada SMS del banco en un "buzón".
+      Al abrir la app, se leen, se guardan como gastos y se vacía el buzón.
    La configuración vive solo en este teléfono (no está en el código). */
 
 const SYNC_KEY = 'gastos.sync';
@@ -936,13 +951,110 @@ async function rpc(fn, body) {
   return text ? JSON.parse(text) : null;
 }
 
-let syncing = false;
-async function syncInbox(manual) {
-  if (!syncReady() || syncing || !navigator.onLine) {
+/* ----- Nube ----- */
+
+const cloudPayload = () => ({
+  app: 'mis-gastos', version: 2, savedAt: state.savedAt || 0,
+  items: state.items, papa: state.papa, limit: state.limit,
+});
+const validCloud = (c) => c && typeof c === 'object' && Array.isArray(c.items);
+
+/** Reemplaza los datos del teléfono por los de la nube. */
+function adoptCloud(c) {
+  state = {
+    version: 1,
+    items: cleanItems(c.items),
+    papa: validPapa(c.papa) ? c.papa : state.papa,
+    limit: Number.isInteger(c.limit) && c.limit > 0 ? c.limit : state.limit,
+    savedAt: Number(c.savedAt) || 0,
+  };
+  persist(state, false);
+  sync.pushedAt = state.savedAt;
+  $('#weekLimit').value = fmt(state.limit);
+  renderAll();
+}
+
+/** Baja la copia de la nube y decide con cuál quedarse. Devuelve true si hay que subir la del teléfono. */
+async function cloudPull() {
+  const c = await rpc('leer_datos', { clave: sync.clave });
+  if (!validCloud(c)) { sync.linked = true; return true; } // la nube está vacía: se sube la del teléfono
+  const cloudAt = Number(c.savedAt) || 0, localAt = state.savedAt || 0;
+  if (!sync.linked) {
+    // Primera vez en este teléfono: si los datos no coinciden, se pregunta.
+    sync.linked = true;
+    saveSync();
+    if (cloudAt === localAt) return false;
+    const n = cleanItems(c.items).length;
+    const when = cloudAt ? new Date(cloudAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }) : '¿?';
+    if (!localAt || confirm(`En la nube hay una copia con ${n} gastos (último cambio: ${when}).\n\n¿Usarla en este teléfono?\n\nAceptar: usar la de la nube.\nCancelar: subir la de este teléfono y reemplazar la de la nube.`)) {
+      adoptCloud(c);
+      toast(`Datos recuperados de la nube: ${state.items.length} gastos`);
+      return false;
+    }
+    state.savedAt = Date.now();
+    persist(state, false);
+    return true;
+  }
+  if (cloudAt > localAt) { adoptCloud(c); return false; }
+  return localAt > (sync.pushedAt || 0);
+}
+
+/** Sube la copia del teléfono. Si la nube tenía algo más nuevo, se queda con eso. */
+async function cloudPush() {
+  if (!state.savedAt) { state.savedAt = Date.now(); persist(state, false); }
+  const payload = cloudPayload();
+  const newer = await rpc('guardar_datos', { clave: sync.clave, datos: payload });
+  if (validCloud(newer)) adoptCloud(newer);
+  else sync.pushedAt = payload.savedAt;
+  sync.cloudAt = Date.now();
+}
+
+let cloudTimer;
+/** Después de un cambio: espera un momento (por si haces varios seguidos) y sube. */
+function scheduleCloudSave() {
+  clearTimeout(cloudTimer);
+  if (typeof syncReady === 'function' && syncReady()) cloudTimer = setTimeout(() => syncAll(), 1500);
+}
+
+function syncErr(e) {
+  const m = String(e && e.message || e);
+  if (/clave incorrecta/i.test(m)) return 'La clave secreta no coincide con la de Supabase.';
+  if (/(leer|guardar)_datos/i.test(m)) return 'Falta activar la nube: ejecuta supabase-nube.sql en Supabase.';
+  return 'No se pudo conectar: ' + m;
+}
+
+/* ----- Todo junto: nube ↓, SMS, nube ↑ ----- */
+
+let syncing = false, syncAgain = false;
+async function syncAll(manual) {
+  if (!syncReady() || !navigator.onLine) {
     if (manual && !navigator.onLine) toast('Sin conexión a internet', true);
+    renderSyncCard();
     return;
   }
+  if (syncing) { syncAgain = true; return; }
   syncing = true;
+  let needPush = false, cloudOk = false;
+  try {
+    try { needPush = await cloudPull(); cloudOk = true; sync.cloudError = ''; }
+    catch (e) { sync.cloudError = syncErr(e); }
+    await syncInbox(manual);
+    if (cloudOk && (needPush || (state.savedAt || 0) > (sync.pushedAt || 0))) {
+      clearTimeout(cloudTimer); // ya se sube ahora
+      try { await cloudPush(); } catch (e) { sync.cloudError = syncErr(e); }
+    } else if (cloudOk) sync.cloudAt = Date.now();
+    if (manual && sync.cloudError) toast(sync.cloudError, true);
+  } finally {
+    saveSync();
+    syncing = false;
+    renderSyncCard();
+    if (syncAgain) { syncAgain = false; syncAll(); }
+  }
+}
+
+/* ----- Buzón de SMS ----- */
+
+async function syncInbox(manual) {
   try {
     const rows = (await rpc('leer_sms', { clave: sync.clave })) || [];
     let added = 0, declined = 0, unknown = 0, deposits = 0;
@@ -969,10 +1081,9 @@ async function syncInbox(manual) {
       });
       added++;
     }
-    persist(); // primero se guarda en el teléfono…
+    if (added || deposits) persist(); // primero se guarda en el teléfono…
     if (rows.length) await rpc('borrar_sms', { clave: sync.clave, ids: rows.map((r) => r.id) }); // …y luego se vacía el buzón
     sync.last = Date.now(); sync.error = '';
-    saveSync();
     if (added || deposits) renderAll();
     const parts = [];
     if (added) parts.push(added === 1 ? '1 gasto nuevo del banco' : `${added} gastos nuevos del banco`);
@@ -982,24 +1093,31 @@ async function syncInbox(manual) {
     if (parts.length) toast(parts.join(' · '), !added && !deposits);
     else if (manual) toast('No hay gastos nuevos');
   } catch (e) {
-    sync.error = /clave incorrecta/i.test(e.message) ? 'La clave secreta no coincide con la de Supabase.' : 'No se pudo conectar: ' + e.message;
-    saveSync();
+    sync.error = syncErr(e);
     if (manual) toast(sync.error, true);
-  } finally {
-    syncing = false;
-    renderSyncCard();
   }
 }
 
+const hhmm = (t) => { const d = new Date(t); return `${d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}, ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
 function renderSyncCard() {
   $('#syncNow').hidden = !syncReady();
+  if (!syncReady()) {
+    $('#cloudStatus').textContent = '☁️ Nube: sin configurar. Tus datos están solo en este teléfono.';
+    $('#syncStatus').textContent = '✉️ SMS: sin configurar. Los gastos se agregan a mano o pegando el SMS.';
+    return;
+  }
+  const pending = (state.savedAt || 0) > (sync.pushedAt || 0);
+  let c;
+  if (sync.cloudError) c = '⚠️ Nube: ' + sync.cloudError;
+  else if (pending) c = navigator.onLine ? '☁️ Nube: subiendo cambios…' : '☁️ Nube: hay cambios sin subir (sin internet).';
+  else if (sync.cloudAt) c = `☁️ Nube: al día ✓ · ${hhmm(sync.cloudAt)}`;
+  else c = '☁️ Nube: activada ✓';
+  $('#cloudStatus').textContent = c;
   let s;
-  if (!syncReady()) s = 'Sin configurar. Los gastos se agregan a mano o pegando el SMS.';
-  else if (sync.error) s = '⚠️ ' + sync.error;
-  else if (sync.last) {
-    const d = new Date(sync.last);
-    s = `Activado ✓ · última revisión ${d.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  } else s = 'Activado ✓';
+  if (sync.error) s = '⚠️ SMS: ' + sync.error;
+  else if (sync.last) s = `✉️ SMS: activado ✓ · última revisión ${hhmm(sync.last)}`;
+  else s = '✉️ SMS: activado ✓';
   $('#syncStatus').textContent = s;
 }
 
@@ -1011,13 +1129,15 @@ $('#syncFold').open = !syncReady();
 $('#syncSave').addEventListener('click', async () => {
   let url = $('#sUrl').value.trim();
   if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
-  sync = { url, key: $('#sKey').value.trim(), clave: $('#sClave').value.trim() };
+  const same = url === sync.url && $('#sClave').value.trim() === sync.clave;
+  sync = { ...(same ? sync : {}), url, key: $('#sKey').value.trim(), clave: $('#sClave').value.trim() };
   saveSync();
   if (!syncReady()) { renderSyncCard(); toast('Faltan datos: URL, clave pública y clave secreta', true); return; }
-  await syncInbox(true);
-  if (!sync.error) $('#syncFold').open = false;
+  await syncAll(true);
+  if (!sync.error && !sync.cloudError) $('#syncFold').open = false;
 });
-$('#syncNow').addEventListener('click', () => syncInbox(true));
+$('#syncNow').addEventListener('click', () => syncAll(true));
+window.addEventListener('online', () => syncAll());
 
 /* ---------------- Ajuste: recargo ProCredit ---------------- */
 
@@ -1097,14 +1217,15 @@ function renderAll() {
   renderPapaCard();
   renderSummary(d);
   renderList();
+  renderSyncCard();
 }
 
 renderAll();
 introAnim();
 renderSyncCard();
-syncInbox();
+syncAll();
 
-// Al volver a la app: traer SMS nuevos y, si cambió el día, refrescar.
+// Al volver a la app: revisar la nube y los SMS nuevos y, si cambió el día, refrescar.
 let lastDay = todayISO();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
@@ -1114,7 +1235,7 @@ document.addEventListener('visibilitychange', () => {
     renderAll();
     updateFxInfo();
   }
-  syncInbox();
+  syncAll();
 });
 
 if ('serviceWorker' in navigator) {

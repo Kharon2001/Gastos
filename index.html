@@ -63,8 +63,9 @@
           <p class="muted fx-note">Compras de más de 100 USD: + 1,96 USD de comisión fija de ProCredit. Los gastos ya guardados no cambian.</p>
         </div>
         <div class="card data-card" id="syncCard">
-          <h2>SMS automáticos</h2>
-          <p class="muted" id="syncStatus">Sin configurar.</p>
+          <h2>Nube y SMS automáticos</h2>
+          <p class="muted" id="cloudStatus">☁️ Nube: sin configurar.</p>
+          <p class="muted" id="syncStatus">✉️ SMS: sin configurar.</p>
           <details class="fold" id="syncFold">
             <summary>Configurar conexión</summary>
             <label class="field">
@@ -81,11 +82,11 @@
             </label>
             <button type="button" class="btn-secondary wide" id="syncSave">Guardar y probar</button>
           </details>
-          <button type="button" class="btn-secondary wide" id="syncNow" hidden>Revisar ahora</button>
+          <button type="button" class="btn-secondary wide" id="syncNow" hidden>Sincronizar ahora</button>
         </div>
         <div class="card data-card">
           <h2>Copia de seguridad</h2>
-          <p class="muted">Tus datos se guardan solo en este teléfono. Exporta una copia de vez en cuando.</p>
+          <p class="muted">Con la nube activada tus datos ya están a salvo en Supabase. Esta copia en archivo es un respaldo extra.</p>
           <div class="data-actions">
             <button type="button" class="btn-secondary" id="exportBtn">Exportar copia (JSON)</button>
             <button type="button" class="btn-secondary" id="importBtn">Importar copia</button>

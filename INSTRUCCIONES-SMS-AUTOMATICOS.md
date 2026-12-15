@@ -87,6 +87,22 @@ Si no quieres configurarlo, en la tarjeta de papá está **Registrar pago** para
 
 ---
 
+## Parte 5 · Guardar todo en la nube (2 minutos)
+
+Así tus gastos no viven solo en el teléfono: si lo cambias o borras la app, vuelven todos.
+
+1. En la Mac: **Supabase → SQL Editor → New query**.
+2. Abre el archivo `supabase-nube.sql`, copia todo, pégalo y toca **Run**. Debe salir *Success*. **No hay que cambiar nada**: usa la misma clave secreta de antes.
+3. Abre la app y ve a **Movimientos → Nube y SMS automáticos**. En pocos segundos debe decir **☁️ Nube: al día ✓**. Si dice *Falta activar la nube*, el paso 2 no se ejecutó.
+
+Desde ahí, cada cambio que hagas se sube solo. Si no tienes internet, se sube cuando vuelva.
+
+**En un teléfono nuevo:** instala la app desde Safari, ve a **Movimientos → Configurar conexión**, pon los mismos 3 datos (URL, clave pública, clave secreta) y toca **Guardar y probar**. Vuelven todos tus gastos y la cuenta con papá.
+
+> Supabase además guarda la **versión anterior** (columna `anterior` de la tabla `datos`), por si un cambio sale mal.
+
+---
+
 ## Cómo funciona por dentro
 
 - Las compras **declinadas** no se guardan; la app te avisa.

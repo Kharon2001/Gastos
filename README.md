@@ -1,6 +1,6 @@
 # Mis gastos
 
-App web (PWA) para llevar los gastos semanales de súper, droguería y extras. Sin backend: los datos se guardan en el teléfono (localStorage).
+App web (PWA) para llevar los gastos semanales de súper, droguería y extras. Los datos se guardan en el teléfono (localStorage) y, con Supabase configurado, también en la nube (ver `INSTRUCCIONES-SMS-AUTOMATICOS.md`, Parte 5).
 
 ## Archivos
 
@@ -33,6 +33,6 @@ Sube los archivos cambiados y en `sw.js` cambia `gastos-v1` por `gastos-v2` (y a
 
 ## Importante
 
-- Los datos viven solo en el iPhone. Usa **Movimientos → Exportar copia (JSON)** de vez en cuando y guárdala en Archivos/iCloud.
+- Con la nube activada (`supabase-nube.sql`), cada cambio se sube solo a Supabase y en un teléfono nuevo basta con poner la conexión. Sin nube, los datos viven solo en el iPhone: usa **Movimientos → Exportar copia (JSON)** de vez en cuando.
 - La app instalada en la pantalla de inicio y Safari tienen datos **separados**: usa siempre la del ícono.
 - Si iOS borra los datos (puede pasar si no usas la app por semanas), restaura con **Importar copia**.

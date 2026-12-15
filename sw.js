@@ -1,7 +1,7 @@
 // Service worker: permite usar la app sin conexión.
 // Con internet carga siempre la versión más nueva de GitHub; sin internet usa
 // la copia guardada. Si cambias archivos, sube igual el número de versión.
-const CACHE = 'gastos-v7';
+const CACHE = 'gastos-v8';
 const ASSETS = [
   './',
   './index.html',
